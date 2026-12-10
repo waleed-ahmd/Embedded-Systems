@@ -36,7 +36,16 @@
 #define SIMULATION_PERIOD_MS     2000U
 #define SENSOR_DEBOUNCE_MS       30U
 #define CONTROL_DEADLINE_MS      100U
-#define DEFAULT_LOAN_DURATION_S  30U
+/* Test-only automatic reservations; disable for real student use. */
+#define DEMO_AUTO_CHECKOUT       1
+#define DEMO_SHORT_LOANS         1
+#define STANDARD_LOAN_DURATION_S (2U * 60U * 60U)
+#if DEMO_SHORT_LOANS
+#define DEFAULT_LOAN_DURATION_S  3U
+#else
+#define DEFAULT_LOAN_DURATION_S  STANDARD_LOAN_DURATION_S
+#endif
+#define PENDING_CHECKOUT_S       60U
 
 /* =========================================================
  * FreeRTOS Configuration
@@ -58,17 +67,18 @@
  * Queue Configuration
  * ========================================================= */
 
-#define SENSOR_QUEUE_LENGTH        1U
+#define SENSOR_QUEUE_LENGTH        16U
 #define STATUS_QUEUE_LENGTH        1U
 #define COMMAND_QUEUE_LENGTH       8U
+#define ACK_QUEUE_LENGTH           8U
+#define EVENT_QUEUE_LENGTH         32U
 
 /* =========================================================
  * Task Timing Configuration
  * ========================================================= */
 
 #define CONTROL_WAIT_MS            20U
-#define SENSOR_RECHECK_MS          100U
-#define COMM_STATUS_REQUEST_MS     5000U
+#define SENSOR_RECHECK_MS          10U
 #define COMM_WAIT_MS               100U
 
 #endif /* LABDOCK_CONFIG_H */

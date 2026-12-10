@@ -43,13 +43,25 @@ static void create_queues(void)
         sizeof(station_status_t)
     );
 
+    queues.ack_queue = xQueueCreate(
+        ACK_QUEUE_LENGTH,
+        sizeof(command_ack_t)
+    );
+
+    queues.event_queue = xQueueCreate(
+        EVENT_QUEUE_LENGTH,
+        sizeof(loan_event_t)
+    );
+
     /*
      * Stop startup if any queue allocation fails.
      */
     ESP_ERROR_CHECK(
         queues.sensor_queue != NULL &&
         queues.command_queue != NULL &&
-        queues.status_queue != NULL
+        queues.status_queue != NULL &&
+        queues.ack_queue != NULL &&
+        queues.event_queue != NULL
             ? ESP_OK
             : ESP_ERR_NO_MEM
     );
@@ -115,7 +127,7 @@ void app_main(void)
 {
     ESP_LOGI(TAG, "================================");
     ESP_LOGI(TAG, "LabDock RT");
-    ESP_LOGI(TAG, "Stage 2 - FreeRTOS Architecture");
+    ESP_LOGI(TAG, "Stage 3 - Independent Loan Management");
     ESP_LOGI(TAG, "================================");
 
     ESP_ERROR_CHECK(hardware_init());

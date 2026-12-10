@@ -1,72 +1,57 @@
 #ifndef LABDOCK_MESSAGES_H
 #define LABDOCK_MESSAGES_H
 
-#include <stdint.h>
-#include <stdbool.h>
-
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
-
 #include "hardware.h"
+#include "loan_manager.h"
 
-/*
- * A stable equipment reading produced by the sensor task.
- */
 typedef struct
 {
     equipment_presence_t presence;
     uint32_t sequence;
     int64_t timestamp_us;
-
 } sensor_event_t;
 
-
-/*
- * Commands that can be sent to the control task.
- *
- * Checkout and return commands will be added in Stage 3.
- */
 typedef enum
 {
-    COMMAND_GET_STATUS
-
+    COMMAND_GET_STATUS,
+    COMMAND_REGISTER_CHECKOUT,
+    COMMAND_RECONCILE
 } command_type_t;
-
 
 typedef struct
 {
     command_type_t type;
-
+    item_id_t item;
+    uint32_t command_id;
+    uint32_t loan_id;
 } station_command_t;
 
-
-/*
- * Current station status produced by the control task.
- */
 typedef struct
 {
-    equipment_presence_t presence;
+    uint32_t command_id;
+    loan_result_t result;
+} command_ack_t;
 
+typedef struct
+{
+    equipment_item_t items[ITEM_COUNT];
     bool sensors_ready;
-    bool both_present;
-
     uint32_t sensor_sequence;
+    uint32_t lost_events;
     int64_t timestamp_us;
-
 } station_status_t;
 
-
-/*
- * Queue handles shared by the application tasks.
- *
- * The queues are created before any task starts.
- */
+/* Sensor: sensor -> controller. Commands: communication -> controller.
+ * ACKs, events and latest status: controller -> communication. */
 typedef struct
 {
     QueueHandle_t sensor_queue;
     QueueHandle_t command_queue;
     QueueHandle_t status_queue;
-
+    QueueHandle_t ack_queue;
+    QueueHandle_t event_queue;
 } station_queues_t;
 
-#endif /* LABDOCK_MESSAGES_H */
+#endif
