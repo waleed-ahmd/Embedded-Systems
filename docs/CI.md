@@ -2,7 +2,7 @@
 
 ## Workflows
 
-Every push, pull request and manual workflow dispatch runs two workflows on Ubuntu 24.04. No board, credentials or paid external service is needed. The workflow token has read-only repository access. This is continuous integration and delivery of test artifacts, not automatic deployment.
+Pull requests and manual workflow dispatches run two workflows on Ubuntu 24.04. Updates to an open pull request rerun the checks; pushes without an open pull request do not trigger CI. No board, credentials or paid external service is needed. The workflow token has read-only repository access. This is continuous integration and delivery of test artifacts, not automatic deployment.
 
 | Check (GitHub job name) | Scope | Initial policy |
 | --- | --- | --- |
