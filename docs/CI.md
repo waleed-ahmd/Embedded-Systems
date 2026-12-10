@@ -22,7 +22,7 @@ From the repository root, on Linux with GCC:
 bash scripts/test-native.sh
 ```
 
-This produces results and GCC coverage data in the ignored `build_ci/native/` directory. On macOS, use the existing `cc -std=c11 -Wall -Wextra -Werror` test command in README-STAGE3.md if the Apple compiler does not provide GNU gcov compatibility. On Linux with gcovr installed:
+This produces results and GCC coverage data in the ignored `build_ci/native/` directory. On macOS, use the portable compiler command in [README.md](../README.md) if the Apple compiler does not provide GNU gcov compatibility. On Linux with gcovr installed:
 
 ```sh
 gcovr --root . --filter 'firmware/main/loan_manager\.c$' --print-summary build_ci/native
