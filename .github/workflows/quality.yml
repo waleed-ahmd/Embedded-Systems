@@ -1,0 +1,68 @@
+name: Code quality
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-tests:
+    name: Native tests and coverage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y gcovr
+      - run: bash scripts/test-native.sh
+      - name: Generate coverage (loan manager only)
+        run: |
+          set -o pipefail
+          gcovr --root . --filter 'firmware/main/loan_manager\.c$' --html-details build_ci/native/coverage.html --xml build_ci/native/coverage.xml --print-summary build_ci/native | tee build_ci/native/coverage-summary.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-test-reports
+          path: |
+            build_ci/native/test-results.txt
+            build_ci/native/coverage*.html
+            build_ci/native/coverage*.css
+            build_ci/native/coverage*.xml
+            build_ci/native/coverage-summary.txt
+          retention-days: 14
+  static-analysis:
+    name: Cppcheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y cppcheck
+      - name: Check portable C (blocking)
+        run: |
+          cppcheck --std=c11 --enable=warning,performance,portability --error-exitcode=1 -I firmware/main firmware/main/loan_manager.c tests/test_loan_manager.c
+      - name: Inspect ESP-IDF sources (advisory, SDK headers unavailable)
+        shell: bash
+        run: |
+          cppcheck --std=c11 --enable=warning,performance,portability --force -I firmware/main firmware/main 2>&1 | tee cppcheck-firmware.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cppcheck-report
+          path: cppcheck-firmware.txt
+          retention-days: 14
+  formatting:
+    name: C formatting
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y clang-format-18
+      - name: Check formatting (advisory until baseline is formatted)
+        continue-on-error: true
+        run: |
+          git ls-files -z -- 'firmware/main/*.c' 'firmware/main/*.h' 'tests/*.c' 'tests/*.h' | xargs -0 -r clang-format-18 --dry-run --Werror
