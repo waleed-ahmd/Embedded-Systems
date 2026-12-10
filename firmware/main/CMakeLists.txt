@@ -2,6 +2,9 @@ idf_component_register(
     SRCS
         "main.c"
         "hardware.c"
+        "sensor.c"
+        "controller.c"
+        "communication.c"
 
     INCLUDE_DIRS
         "."
@@ -10,4 +13,5 @@ idf_component_register(
         esp_driver_gpio
         freertos
         log
+        esp_timer
 )

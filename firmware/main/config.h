@@ -46,4 +46,29 @@
 #define CONTROL_TASK_PRIORITY    6
 #define COMM_TASK_PRIORITY       4
 
+/* =========================================================
+ * Task Stack Configuration (bytes in ESP-IDF)
+ * ========================================================= */
+
+#define SENSOR_TASK_STACK_SIZE     4096U
+#define CONTROL_TASK_STACK_SIZE    4096U
+#define COMM_TASK_STACK_SIZE       4096U
+
+/* =========================================================
+ * Queue Configuration
+ * ========================================================= */
+
+#define SENSOR_QUEUE_LENGTH        1U
+#define STATUS_QUEUE_LENGTH        1U
+#define COMMAND_QUEUE_LENGTH       8U
+
+/* =========================================================
+ * Task Timing Configuration
+ * ========================================================= */
+
+#define CONTROL_WAIT_MS            20U
+#define SENSOR_RECHECK_MS          100U
+#define COMM_STATUS_REQUEST_MS     5000U
+#define COMM_WAIT_MS               100U
+
 #endif /* LABDOCK_CONFIG_H */
