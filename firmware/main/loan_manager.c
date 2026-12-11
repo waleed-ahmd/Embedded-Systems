@@ -41,7 +41,8 @@ unsigned station_present(const loan_station_t *s, equipment_type_t type)
 unsigned station_available(const loan_station_t *s, equipment_type_t type)
 {
     unsigned n = 0;
-    if (s->fault || !s->reconciled)
+    if (s->fault || !s->reconciled || s->return_retries[EQUIPMENT_BOARD] ||
+        s->return_retries[EQUIPMENT_CABLE])
     {
         return 0;
     }
@@ -93,6 +94,8 @@ loan_result_t station_reconcile(loan_station_t *s, int64_t now, loan_event_t *ev
         s->slots[i].attention_required = false;
         s->slots[i].return_pending = false;
     }
+    s->return_retries[EQUIPMENT_BOARD] = 0;
+    s->return_retries[EQUIPMENT_CABLE] = 0;
     s->fault = false;
     s->reconciled = true;
     *event = event_for(EVENT_RECONCILED, ITEM_COUNT, 0, 0, now);
@@ -122,23 +125,6 @@ loan_result_t session_start(loan_station_t *s, session_mode_t mode, uint32_t id,
         if (!found)
         {
             return RESULT_MISMATCH;
-        }
-        /* Identification must cover every pending item, including one lifted
-         * before the session opened. Never guess a different borrower's loan. */
-        for (equipment_type_t type = EQUIPMENT_BOARD; type < EQUIPMENT_NONE; ++type)
-        {
-            unsigned pending = 0;
-            unsigned matching = 0;
-            for (int i = 0; i < ITEM_COUNT; ++i)
-            {
-                pending += s->slots[i].return_pending && equipment_type((item_id_t)i) == type;
-                matching += s->loans[i].active && s->loans[i].borrower_id == borrower &&
-                            s->loans[i].type == type;
-            }
-            if (pending > matching)
-            {
-                return RESULT_MISMATCH;
-            }
         }
     }
     else if (!station_available(s, EQUIPMENT_BOARD) && !station_available(s, EQUIPMENT_CABLE))
@@ -209,6 +195,8 @@ loan_event_t station_presence(loan_station_t *s, item_id_t id, bool present, int
      * stays active until reinsertion during an identified return session. */
     if (!present && slot->return_pending && s->reconciled && !s->fault && !slot->attention_required)
     {
+        slot->return_pending = false;
+        ++s->return_retries[type];
         return (loan_event_t){0};
     }
     if (!present && valid && session.mode == SESSION_CHECKOUT && duration_s &&
@@ -247,6 +235,10 @@ loan_event_t station_presence(loan_station_t *s, item_id_t id, bool present, int
             loan_event_t e = event_for(EVENT_RETURN, id, oldest, session.id, now);
             *oldest = (loan_t){0};
             slot->return_pending = false;
+            if (s->return_retries[type])
+            {
+                --s->return_retries[type];
+            }
             return e;
         }
     }
@@ -256,6 +248,12 @@ loan_event_t station_presence(loan_station_t *s, item_id_t id, bool present, int
         (session.mode == SESSION_IDLE ||
          (session.mode == SESSION_RETURN && now >= session.expires_us)))
     {
+        /* An expired/absent session moves a lifted retry back onto its bay,
+         * rather than counting the same physical item twice. */
+        if (s->return_retries[type])
+        {
+            --s->return_retries[type];
+        }
         slot->return_pending = true;
         return event_for(EVENT_RETURN_PENDING, id, 0, 0, now);
     }

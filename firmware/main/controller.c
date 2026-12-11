@@ -19,7 +19,8 @@ static void publish(const station_queues_t *q, station_status_t *s)
     bool green =
         station_available(station, EQUIPMENT_BOARD) || station_available(station, EQUIPMENT_CABLE);
     bool amber = station->session.mode != SESSION_IDLE;
-    bool red = station->fault;
+    bool red = station->fault || station->return_retries[EQUIPMENT_BOARD] ||
+               station->return_retries[EQUIPMENT_CABLE];
     for (int i = 0; i < ITEM_COUNT; ++i)
     {
         amber |= station->loans[i].active;
@@ -60,18 +61,27 @@ void controller_task(void *pvParameters)
                 station_fault(&s.station);
                 ++s.lost_events;
             }
-            for (int i = 0; i < ITEM_COUNT; ++i)
+            for (int pass = 0; pass < 2; ++pass)
             {
-                /* Reserve event space before any transition that could close a loan. */
-                if (s.station.slots[i].known &&
-                    s.station.slots[i].present != reading.presence.present[i] &&
-                    !uxQueueSpacesAvailable(q->event_queue))
+                for (int i = 0; i < ITEM_COUNT; ++i)
                 {
-                    station_fault(&s.station);
+                    /* Process lifts before insertions, including a retry moved
+                     * from a higher-numbered bay into a lower-numbered bay. */
+                    if (reading.presence.present[i] != (pass != 0))
+                    {
+                        continue;
+                    }
+                    /* Reserve event space before any transition that could close a loan. */
+                    if (s.station.slots[i].known &&
+                        s.station.slots[i].present != reading.presence.present[i] &&
+                        !uxQueueSpacesAvailable(q->event_queue))
+                    {
+                        station_fault(&s.station);
+                    }
+                    emit(q, &s,
+                         station_presence(&s.station, (item_id_t)i, reading.presence.present[i],
+                                          reading.timestamp_us, DEFAULT_LOAN_DURATION_S));
                 }
-                emit(q, &s,
-                     station_presence(&s.station, (item_id_t)i, reading.presence.present[i],
-                                      reading.timestamp_us, DEFAULT_LOAN_DURATION_S));
             }
             s.sensor_sequence = reading.sequence;
             s.sensors_ready = true;
@@ -89,13 +99,17 @@ void controller_task(void *pvParameters)
                 dirty = true;
             }
         }
-        for (int i = 0; i < ITEM_COUNT; ++i)
+        /* A queued on-time return must be applied before announcing overdue. */
+        if (!pending_readings)
         {
-            loan_event_t e = loan_tick(&s.station.loans[i], now);
-            if (e.type != EVENT_NONE)
+            for (int i = 0; i < ITEM_COUNT; ++i)
             {
-                emit(q, &s, e);
-                dirty = true;
+                loan_event_t e = loan_tick(&s.station.loans[i], now);
+                if (e.type != EVENT_NONE)
+                {
+                    emit(q, &s, e);
+                    dirty = true;
+                }
             }
         }
         if (!pending_readings && uxQueueSpacesAvailable(q->ack_queue) > 0 &&

@@ -64,6 +64,9 @@ typedef struct
     equipment_slot_t slots[ITEM_COUNT];
     loan_t loans[ITEM_COUNT];
     checkout_session_t session;
+    /* Pending items lifted for reinsertion, indexed by equipment type.
+     * These survive session finish/expiry, but not a reboot. */
+    unsigned return_retries[EQUIPMENT_NONE];
     uint32_t next_loan_id;
     uint32_t last_session_id;
     bool fault;

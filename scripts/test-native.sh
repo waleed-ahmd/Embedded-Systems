@@ -7,6 +7,7 @@ flags=(-std=c11 -Wall -Wextra -Werror -g -O0 -I firmware/main)
 cc "${flags[@]}" -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer \
   firmware/main/loan_manager.c tests/test_loan_manager.c -o build_ci/native/test-sanitized
 build_ci/native/test-sanitized | tee build_ci/native/test-results.txt
+python3 tests/test_controller.py
 # Separate executable for coverage: no mixing sanitizer and coverage data.
 rm -f build_ci/native/*.gcda build_ci/native/*.gcno
 cc "${flags[@]}" --coverage -c firmware/main/loan_manager.c -o build_ci/native/loan_manager.o

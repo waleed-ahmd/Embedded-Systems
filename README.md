@@ -22,7 +22,10 @@ occupancy and borrower loans are separate records.
    is marked `return_pending`, its loan stays active, and new checkouts are
    blocked. Identify the borrower by opening a return session, then lift and
    replace each pending item. Starting the session alone does not close loans.
-   The borrower must have enough matching loans for all pending equipment types.
+   Each borrower resolves their own matching loans; other students can identify
+   themselves and resolve their pending returns separately. Lifted pending items
+   are tracked by equipment type, so replacement into a different bay does not
+   leave a stale pending flag. Retry counts survive session finish or expiry.
    The serial log prompts for identification; the website interface is not built yet.
 6. An unexpected removal, a mismatched return during a live session, or a lost sensor/event message latches a
    station fault. Physical readings continue to update and active loan deadlines
@@ -165,8 +168,11 @@ bash scripts/test-native.sh
 
 That script writes test results and coverage data to `build_ci/native/`. Tests
 cover startup reconciliation, six simultaneous loans, different-slot returns,
-borrower/type isolation, independent deadlines, pending-return retries, session expiry and invalid returns. They do not
-validate physical GPIO operation or real-time scheduling on the device.
+borrower/type isolation, independent deadlines, pending-return retries across
+borrowers and bays, session expiry and invalid returns. Native controller tests
+also check queued on-time returns and movement between bays in one snapshot.
+These checks do not validate physical GPIO operation or real-time scheduling
+on the device.
 
 ## Continuous integration
 
