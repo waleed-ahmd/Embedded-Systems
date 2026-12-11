@@ -6,52 +6,90 @@
 
 typedef enum
 {
-    ITEM_BOARD,
-    ITEM_CABLE,
+    ITEM_B01,
+    ITEM_B02,
+    ITEM_B03,
+    ITEM_C01,
+    ITEM_C02,
+    ITEM_C03,
     ITEM_COUNT
 } item_id_t;
 
 typedef enum
 {
-    ITEM_UNKNOWN,
-    ITEM_AVAILABLE,
-    ITEM_CHECKOUT_PENDING,
-    ITEM_ON_LOAN,
-    ITEM_OVERDUE,
-    ITEM_UNAVAILABLE
-} item_state_t;
+    EQUIPMENT_BOARD,
+    EQUIPMENT_CABLE,
+    EQUIPMENT_NONE
+} equipment_type_t;
 
-/* One independent loan record per slot. All timestamps are monotonic
- * microseconds; a zero deadline means that timer is inactive. */
+typedef enum
+{
+    SESSION_IDLE,
+    SESSION_CHECKOUT,
+    SESSION_RETURN
+} session_mode_t;
+
+/* Slots describe physical occupancy only; loans describe borrowers independently. */
 typedef struct
 {
+    bool known;
     bool present;
     bool attention_required;
-    item_state_t state;
+} equipment_slot_t;
+
+typedef struct
+{
+    bool active;
+    bool overdue;
     uint32_t loan_id;
-    int64_t pending_deadline_us;
+    uint32_t borrower_id;
+    equipment_type_t type;
     int64_t checkout_time_us;
     int64_t deadline_us;
-    uint32_t duration_s;
-} equipment_item_t;
+} loan_t;
+
+typedef struct
+{
+    session_mode_t mode;
+    uint32_t id;
+    uint32_t borrower_id;
+    int64_t opened_us;
+    int64_t expires_us;
+} checkout_session_t;
+
+typedef struct
+{
+    equipment_slot_t slots[ITEM_COUNT];
+    loan_t loans[ITEM_COUNT];
+    checkout_session_t session;
+    uint32_t next_loan_id;
+    uint32_t last_session_id;
+    bool fault;
+    bool reconciled;
+} loan_station_t;
 
 typedef enum
 {
     EVENT_NONE,
-    EVENT_RESERVED,
-    EVENT_CANCELLED,
     EVENT_CHECKOUT,
     EVENT_RETURN,
     EVENT_OVERDUE,
     EVENT_UNEXPECTED_REMOVAL,
-    EVENT_RECONCILED
+    EVENT_UNEXPECTED_RETURN,
+    EVENT_RECONCILED,
+    EVENT_SESSION_STARTED,
+    EVENT_SESSION_FINISHED,
+    EVENT_SESSION_EXPIRED
 } loan_event_type_t;
 
 typedef struct
 {
     loan_event_type_t type;
-    item_id_t item;
+    item_id_t item; /* ITEM_COUNT for events without a physical slot */
+    equipment_type_t equipment_type;
     uint32_t loan_id;
+    uint32_t borrower_id;
+    uint32_t session_id;
     int64_t timestamp_us;
     bool was_overdue;
 } loan_event_t;
@@ -65,24 +103,16 @@ typedef enum
     RESULT_MISMATCH
 } loan_result_t;
 
-/* All functions are called by the sole owner (controller task). Time is
- * monotonic microseconds supplied by the caller, allowing native unit tests. */
-
-/* Reserve a present, available item and open a limited pickup window. */
-loan_result_t loan_reserve(equipment_item_t *item, item_id_t id,
-    uint32_t loan_id, uint32_t duration_s, uint32_t pending_s,
-    int64_t now, loan_event_t *event);
-
-/* Restore availability after operator checks; active loans are retained. */
-loan_result_t loan_reconcile(equipment_item_t *item, item_id_t id,
-    int64_t now, loan_event_t *event);
-
-/* Apply a sensor reading, producing at most one transition event. */
-loan_event_t loan_presence(equipment_item_t *item, item_id_t id,
-    bool present, int64_t now);
-
-/* Expire a pending reservation or mark an active loan overdue. */
-loan_event_t loan_tick(equipment_item_t *item, item_id_t id, int64_t now);
-const char *loan_state_name(item_state_t state);
-
+equipment_type_t equipment_type(item_id_t id);
+unsigned station_present(const loan_station_t *s, equipment_type_t type);
+unsigned station_available(const loan_station_t *s, equipment_type_t type);
+void station_fault(loan_station_t *s);
+loan_result_t station_reconcile(loan_station_t *s, int64_t now, loan_event_t *event);
+loan_result_t session_start(loan_station_t *s, session_mode_t mode, uint32_t id, uint32_t borrower,
+                            uint32_t seconds, int64_t now, loan_event_t *event);
+loan_result_t session_finish(loan_station_t *s, uint32_t id, int64_t now, loan_event_t *event);
+loan_event_t session_expire(loan_station_t *s, int64_t now);
+loan_event_t station_presence(loan_station_t *s, item_id_t id, bool present, int64_t now,
+                              uint32_t duration_s);
+loan_event_t loan_tick(loan_t *loan, int64_t now);
 #endif

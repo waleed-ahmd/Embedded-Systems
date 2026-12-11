@@ -3,15 +3,17 @@
 
 #include <stdbool.h>
 #include "esp_err.h"
+#include "driver/gpio.h"
+#include "loan_manager.h"
+extern const gpio_num_t switch_pins[ITEM_COUNT];
 
 /*
  * Represents the independent occupancy state
- * of the two equipment slots.
+ * of the six equipment slots.
  */
 typedef struct
 {
-    bool board_present;
-    bool cable_present;
+    bool present[ITEM_COUNT];
 
 } equipment_presence_t;
 

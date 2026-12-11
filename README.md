@@ -1,35 +1,42 @@
 # LabDock RT
 
 LabDock RT is an ESP32 equipment loan station built in C with ESP-IDF and
-FreeRTOS. It monitors two equipment slots—a board and a cable—and tracks each
-item's reservation, checkout, return and overdue status independently.
-
-The current firmware is **Stage 3: Independent Loan Management**. It supports
-simulated sensors for development and physical GPIO switches for hardware use.
-The checked-in configuration runs a demonstration with simulated equipment,
-automatic reservations and short loans.
+FreeRTOS. Stage 3.2 monitors three board bays and three cable bays. Physical
+occupancy and borrower loans are separate records.
 
 ## How it works
 
-1. On startup, each item begins in `UNKNOWN`. Its first sensor reading makes it
-   `UNAVAILABLE` and marks it as requiring attention because previous loan records
-   cannot be recovered from RAM after a reboot.
-2. Reconciliation makes a present item with no outstanding loan `AVAILABLE`.
-3. Registering a checkout reserves the item as `CHECKOUT_PENDING`, opening a
-   limited pickup window. The loan timer has not started yet.
-4. Removing the item during that window starts its loan and changes it to
-   `ON_LOAN`. If its deadline passes, it becomes `OVERDUE`.
-5. Replacing an item on loan records a return and restores availability, provided
-   no attention flag is set. The return event retains the loan ID and lateness.
+1. On startup, switches establish physical occupancy. The operator must verify
+   host records and reconcile the station before use. Current reconciliation
+   requires all six slots present and no active RAM loans.
+2. A checkout session identifies one borrower using a nonzero numeric borrower
+   reference. No slot or equipment type is selected in advance.
+3. Each stable removal during the session creates a separate loan with its own
+   two-hour deadline. Finishing the session or reaching its 60-second timeout
+   does not cancel loans.
+4. A return session identifies the same borrower reference. Each insertion into
+   any empty bay closes that borrower's oldest active loan of the corresponding
+   equipment type. The original slot is irrelevant. Return events retain the
+   loan ID, borrower ID, return session ID and lateness.
+5. An unexpected removal, insertion, or lost sensor/event message latches a
+   station fault. Physical readings continue to update and active loan deadlines
+   continue to run, but new transactions are blocked. No unrelated loan is closed.
+   Recovery with active loans requires a future operator workflow.
+   Students must start the correct session before touching equipment.
 
-An unused reservation expires automatically. Removal without a valid reservation
-marks the item unavailable and requires attention. Missed sensor messages also
-set attention flags so uncertain readings cannot silently close active loans.
-Reconciliation never discards an outstanding loan.
+Only one checkout or return session may be active at a time. Physical counts
+are still reported when a fault occurs; available-to-borrow counts become zero.
+The controller assigns debounced observations to sessions, so students should
+wait for collection/return confirmation before ending a session. Session IDs must
+increase within a boot; loan IDs are allocated by the controller within a boot.
+The future host must map a stable borrower reference to a student ID across
+sessions. The switches cannot authenticate a student or verify equipment identity.
 
-In demo mode, the communication task attempts one reconciliation and one
-reservation per item per boot using fictional loan IDs. It is not a student
-registration interface.
+Demo mode uses fictional borrowers 101 and 102, not a student interface. It
+reconciles an initially full station, collects one board and one cable for each
+borrower, then returns them into the other borrower's original bays. It waits
+for successful command acknowledgements and observed loan counts. Simulation
+holds all slots present after the sequence completes.
 
 ## Firmware architecture
 
@@ -61,30 +68,41 @@ The target is the **original ESP32**. Settings live in
 | Green LED | 18 | Enabled |
 | Amber LED | 19 | Disabled |
 | Red LED | 21 | Disabled |
-| Board presence switch | 25 | Simulated |
-| Cable presence switch | 26 | Simulated |
+| Board switches 1–3 | 25, 26, 27 | Simulated |
+| Cable switches 1–3 | 13, 16, 17 | Simulated |
 | Timing measurement pin | 23 | Reserved for future use |
 
 Physical switches use internal pull-ups and active-low logic: LOW means equipment
 is present. LEDs use active-high logic. GPIO assignments are provisional; match
 these settings to your wiring before enabling physical inputs or additional LEDs.
 
-Enabled LEDs summarise both items: green indicates an available item without an
-attention flag, amber indicates an item on loan or overdue, and red indicates an
+Enabled LEDs summarise all six bays and loans: green indicates an available item without an
+attention flag, amber indicates an active session or loan, and red indicates an
 attention flag or overdue item. Several colours may be active together.
 
 | Setting | Checked-in value | Purpose |
 | --- | --- | --- |
-| `SIMULATE_SENSORS` | `1` | Cycle simulated presence every 2 seconds |
-| `DEMO_AUTO_CHECKOUT` | `1` | Issue fictional demo reconciliation/reservation commands |
+| `SIMULATE_SENSORS` | `1` | Advance deterministic simulation every 2 seconds |
+| `DEMO_AUTO_CHECKOUT` | `1` | Issue fictional demo checkout and return commands |
 | `DEMO_SHORT_LOANS` | `1` | Use 3-second loans instead of the standard 2 hours |
-| `PENDING_CHECKOUT_S` | `60` | Allow 60 seconds to collect a reserved item |
+| `SESSION_TIMEOUT_S` | `60` | Allow 60 seconds for each checkout or return session |
 | `SENSOR_DEBOUNCE_MS` | `30` | Require stable physical switch readings for 30 ms |
 
 For physical operation, disable simulation and the demo options and enable only
 the LEDs actually connected. With automatic checkout disabled, a host/operator
-command interface is still needed to submit reconciliation and reservation
+command interface is still needed to submit reconciliation and session
 commands; the current communication task only logs messages.
+
+## Demonstration sequence
+
+With the default simulated settings, the first borrower collects from B01 and
+C01 at about 6 seconds. The second collects from B02 and C02 at about 12 seconds.
+The first borrower returns to B02 and C02 at about 16 seconds; the second returns
+to B01 and C01 at about 20 seconds. Exact timing depends on scheduling.
+The three-second demo deadlines allow overdue warnings before returns. Both
+borrowers should finish with no outstanding loans and physical availability 3/3
+for each equipment type. With physical switches, begin with all six pressed,
+wait for each session-start event, and perform the same sequence manually.
 
 ## Build and run
 
@@ -138,8 +156,8 @@ bash scripts/test-native.sh
 ```
 
 That script writes test results and coverage data to `build_ci/native/`. Tests
-cover startup reconciliation, reservation, independent timers, deadline
-boundaries, returns, reservation expiry and unexpected removal. They do not
+cover startup reconciliation, six simultaneous loans, different-slot returns,
+borrower/type isolation, independent deadlines, session expiry and invalid returns. They do not
 validate physical GPIO operation or real-time scheduling on the device.
 
 ## Continuous integration
@@ -153,7 +171,7 @@ manual workflow dispatch also available. Standalone pushes do not trigger CI.
 | [Code quality](.github/workflows/quality.yml) | Native tests, ASan/UBSan, loan-manager coverage, Cppcheck and an advisory clang-format 18 check |
 
 CI changes configuration only in its disposable checkout. Physical builds use
-standard loan durations and disable automatic demo checkout; both build modes
+standard loan durations and disable automatic demo sessions; both build modes
 enable all LED code paths. Artifacts are available from the workflow run's
 **Artifacts** section for 14 days. Flashing remains manual.
 
@@ -184,7 +202,9 @@ docs/                    CI documentation
 
 ## Current limits and next steps
 
-Loan records are held in RAM and require reconciliation after restart. Student
+Loan records are held in RAM and require reconciliation after restart. A fault
+with active loans cannot yet be cleared without a proper operator recovery flow.
+Student
 identification, a persistent loan database, a host command interface and OTA
 updates are not implemented. Hardware behaviour and timing still need validation
 on the connected station; build results alone do not establish real-time deadlines.

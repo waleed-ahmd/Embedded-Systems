@@ -16,7 +16,9 @@ typedef struct
 typedef enum
 {
     COMMAND_GET_STATUS,
-    COMMAND_REGISTER_CHECKOUT,
+    COMMAND_START_CHECKOUT,
+    COMMAND_START_RETURN,
+    COMMAND_FINISH_SESSION,
     COMMAND_RECONCILE
 } command_type_t;
 
@@ -25,7 +27,8 @@ typedef struct
     command_type_t type;
     item_id_t item;
     uint32_t command_id;
-    uint32_t loan_id;
+    uint32_t session_id;
+    uint32_t borrower_id;
 } station_command_t;
 
 typedef struct
@@ -36,7 +39,7 @@ typedef struct
 
 typedef struct
 {
-    equipment_item_t items[ITEM_COUNT];
+    loan_station_t station;
     bool sensors_ready;
     uint32_t sensor_sequence;
     uint32_t lost_events;

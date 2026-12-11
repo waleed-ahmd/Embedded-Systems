@@ -1,50 +1,141 @@
 #include "loan_manager.h"
 #include <assert.h>
 #include <stdio.h>
+#define SEC 1000000LL
 
-/* Convert test seconds to the monotonic microseconds used by the firmware. */
-#define SECONDS(x) ((int64_t)(x) * 1000000LL)
+static loan_station_t ready(void)
+{
+    loan_station_t s = {0};
+    loan_event_t e;
+    assert(station_reconcile(&s, 0, &e) == RESULT_NOT_READY);
+    for (int i = 0; i < ITEM_COUNT; ++i)
+    {
+        assert(station_presence(&s, (item_id_t)i, true, 0, 7200).type == EVENT_NONE);
+    }
+    assert(station_available(&s, EQUIPMENT_BOARD) == 0);
+    assert(station_reconcile(&s, 1, &e) == RESULT_OK);
+    assert(station_available(&s, EQUIPMENT_BOARD) == 3);
+    return s;
+}
+
+static void start(loan_station_t *s, session_mode_t mode, unsigned id, unsigned borrower, int64_t t)
+{
+    loan_event_t e;
+    assert(session_start(s, mode, id, borrower, 60, t, &e) == RESULT_OK);
+    assert(e.type == EVENT_SESSION_STARTED && e.borrower_id == borrower);
+}
+
+static void finish(loan_station_t *s, unsigned id, int64_t t)
+{
+    loan_event_t e;
+    assert(session_finish(s, id, t, &e) == RESULT_OK);
+}
+
+static loan_event_t presence(loan_station_t *s, item_id_t slot, bool present, int64_t t)
+{
+    return station_presence(s, slot, present, t, 7200);
+}
+
+static void swapped_returns(void)
+{
+    loan_station_t s = ready();
+    loan_event_t e;
+    start(&s, SESSION_CHECKOUT, 1, 101, SEC);
+    assert(session_start(&s, SESSION_CHECKOUT, 2, 102, 60, SEC, &e) == RESULT_NOT_READY);
+    assert(presence(&s, ITEM_B01, false, 2 * SEC).loan_id == 1);
+    assert(presence(&s, ITEM_C01, false, 3 * SEC).loan_id == 2);
+    assert(presence(&s, ITEM_C01, false, 4 * SEC).type == EVENT_NONE);
+    assert(session_finish(&s, 99, 5 * SEC, &e) == RESULT_MISMATCH);
+    finish(&s, 1, 5 * SEC);
+    assert(session_start(&s, SESSION_CHECKOUT, 1, 999, 60, 6 * SEC, &e) == RESULT_INVALID);
+    start(&s, SESSION_CHECKOUT, 2, 102, 6 * SEC);
+    assert(presence(&s, ITEM_B02, false, 7 * SEC).loan_id == 3);
+    assert(presence(&s, ITEM_C02, false, 8 * SEC).loan_id == 4);
+    finish(&s, 2, 9 * SEC);
+    assert(station_available(&s, EQUIPMENT_BOARD) == 1);
+    assert(station_available(&s, EQUIPMENT_CABLE) == 1);
+    assert(session_start(&s, SESSION_RETURN, 3, 999, 60, 10 * SEC, &e) == RESULT_MISMATCH);
+    start(&s, SESSION_RETURN, 3, 101, 7201 * SEC);
+    assert(loan_tick(&s.loans[0], 7202 * SEC - 1).type == EVENT_NONE);
+    assert(loan_tick(&s.loans[0], 7202 * SEC).type == EVENT_OVERDUE);
+    e = presence(&s, ITEM_B02, true, 7203 * SEC);
+    assert(e.type == EVENT_RETURN && e.loan_id == 1 && e.borrower_id == 101 && e.was_overdue);
+    assert(s.loans[2].active && s.loans[2].borrower_id == 102);
+    e = presence(&s, ITEM_C02, true, 7204 * SEC);
+    assert(e.loan_id == 2 && e.borrower_id == 101);
+    finish(&s, 3, 7205 * SEC);
+    start(&s, SESSION_RETURN, 4, 102, 7206 * SEC);
+    assert(presence(&s, ITEM_B01, true, 7207 * SEC).loan_id == 3);
+    assert(presence(&s, ITEM_C01, true, 7208 * SEC).loan_id == 4);
+    finish(&s, 4, 7209 * SEC);
+    assert(station_available(&s, EQUIPMENT_BOARD) == 3);
+    assert(station_available(&s, EQUIPMENT_CABLE) == 3);
+    for (int i = 0; i < ITEM_COUNT; ++i)
+    {
+        assert(!s.loans[i].active);
+    }
+}
+
+static void six_and_oldest(void)
+{
+    loan_station_t s = ready();
+    start(&s, SESSION_CHECKOUT, 1, 101, SEC);
+    for (int i = 0; i < ITEM_COUNT; ++i)
+    {
+        assert(presence(&s, (item_id_t)i, false, (2 + i) * SEC).loan_id == (unsigned)i + 1);
+    }
+    finish(&s, 1, 9 * SEC);
+    start(&s, SESSION_RETURN, 2, 101, 10 * SEC);
+    assert(presence(&s, ITEM_B03, true, 11 * SEC).loan_id == 1);
+    assert(presence(&s, ITEM_C03, true, 12 * SEC).loan_id == 4);
+    assert(s.loans[1].active && s.loans[4].active);
+    finish(&s, 2, 13 * SEC);
+    start(&s, SESSION_CHECKOUT, 3, 102, 14 * SEC);
+    assert(presence(&s, ITEM_B03, false, 15 * SEC).loan_id == 7);
+}
+
+static void faults(void)
+{
+    loan_station_t s = ready();
+    loan_event_t e;
+    start(&s, SESSION_CHECKOUT, 1, 101, SEC);
+    assert(presence(&s, ITEM_B01, false, 2 * SEC).type == EVENT_CHECKOUT);
+    finish(&s, 1, 3 * SEC);
+    assert(presence(&s, ITEM_B01, true, 4 * SEC).type == EVENT_UNEXPECTED_RETURN);
+    assert(s.slots[ITEM_B01].present && s.fault && s.loans[0].active);
+    assert(station_present(&s, EQUIPMENT_BOARD) == 3);
+    assert(station_available(&s, EQUIPMENT_BOARD) == 0);
+    assert(station_reconcile(&s, 5 * SEC, &e) == RESULT_NOT_READY);
+    assert(loan_tick(&s.loans[0], 7202 * SEC).type == EVENT_OVERDUE);
+    s = ready();
+    start(&s, SESSION_CHECKOUT, 1, 101, SEC);
+    assert(presence(&s, ITEM_B01, false, 0).type == EVENT_UNEXPECTED_REMOVAL);
+    assert(s.fault && !s.loans[0].active);
+    s = ready();
+    start(&s, SESSION_CHECKOUT, 1, 101, SEC);
+    assert(session_expire(&s, 61 * SEC - 1).type == EVENT_NONE);
+    assert(session_expire(&s, 61 * SEC).type == EVENT_SESSION_EXPIRED);
+    assert(presence(&s, ITEM_C01, false, 61 * SEC).type == EVENT_UNEXPECTED_REMOVAL);
+    s = ready();
+    start(&s, SESSION_CHECKOUT, 1, 101, SEC);
+    presence(&s, ITEM_B01, false, 2 * SEC);
+    finish(&s, 1, 3 * SEC);
+    start(&s, SESSION_CHECKOUT, 2, 102, 4 * SEC);
+    presence(&s, ITEM_C01, false, 5 * SEC);
+    finish(&s, 2, 6 * SEC);
+    start(&s, SESSION_RETURN, 3, 101, 7 * SEC);
+    assert(presence(&s, ITEM_C01, true, 8 * SEC).type == EVENT_UNEXPECTED_RETURN);
+    assert(s.loans[0].active && s.loans[1].active && s.fault);
+    assert(presence(&s, ITEM_B01, true, 9 * SEC).type == EVENT_UNEXPECTED_RETURN);
+    assert(s.loans[0].active);
+}
 
 int main(void)
 {
-    equipment_item_t board = {0};
-    equipment_item_t cable = {0};
-    loan_event_t e;
-
-    /* Boot requires reconciliation before either item can be reserved. */
-    loan_presence(&board, ITEM_BOARD, true, 0);
-    loan_presence(&cable, ITEM_CABLE, true, 0);
-    assert(board.attention_required);
-    assert(loan_reconcile(&board, ITEM_BOARD, 0, &e) == RESULT_OK);
-    assert(loan_reconcile(&cable, ITEM_CABLE, 0, &e) == RESULT_OK);
-
-    /* Reservation does not start the loan timer; physical pickup does. */
-    assert(loan_reserve(&board, ITEM_BOARD, 101, 7200, 60, SECONDS(1), &e) == RESULT_OK);
-    assert(board.deadline_us == 0 && cable.state == ITEM_AVAILABLE);
-    assert(loan_reserve(&board, ITEM_BOARD, 103, 7200, 60, SECONDS(2), &e) == RESULT_NOT_AVAILABLE);
-    assert(loan_presence(&board, ITEM_BOARD, false, SECONDS(5)).type == EVENT_CHECKOUT);
-    assert(board.deadline_us == SECONDS(7205));
-    assert(loan_reserve(&cable, ITEM_CABLE, 102, 7200, 60, SECONDS(6), &e) == RESULT_OK);
-    loan_presence(&cable, ITEM_CABLE, false, SECONDS(7));
-
-    /* Each item keeps its own deadline, including the exact expiry boundary. */
-    assert(loan_tick(&board, ITEM_BOARD, SECONDS(7205) - 1).type == EVENT_NONE);
-    assert(loan_tick(&board, ITEM_BOARD, SECONDS(7205)).type == EVENT_OVERDUE);
-    assert(cable.state == ITEM_ON_LOAN);
-    e = loan_presence(&board, ITEM_BOARD, true, SECONDS(7206));
-    assert(e.type == EVENT_RETURN && e.loan_id == 101 && e.was_overdue);
-    assert(board.loan_id == 0 && board.state == ITEM_AVAILABLE && cable.loan_id == 102);
-    e = loan_presence(&cable, ITEM_CABLE, true, SECONDS(7206));
-    assert(e.type == EVENT_RETURN && !e.was_overdue);
-
-    /* An unused reservation expires; later removal requires operator attention. */
-    assert(loan_reserve(&board, ITEM_BOARD, 104, 7200, 60, SECONDS(7300), &e) == RESULT_OK);
-    assert(loan_tick(&board, ITEM_BOARD, SECONDS(7360)).type == EVENT_CANCELLED);
-    assert(board.state == ITEM_AVAILABLE);
-    assert(loan_presence(&board, ITEM_BOARD, false, SECONDS(7361)).type ==
-        EVENT_UNEXPECTED_REMOVAL);
-    loan_presence(&board, ITEM_BOARD, true, SECONDS(7362));
-    assert(board.attention_required && board.state == ITEM_UNAVAILABLE);
-    puts("PASS: startup, reservation, independent timers, deadline boundary, "
-         "automatic returns, expiry, unexpected removal");
+    swapped_returns();
+    six_and_oldest();
+    faults();
+    puts("PASS: six slots, swapped returns, borrower/type isolation, deadlines, FIFO matching, "
+         "expiry, faults");
+    return 0;
 }

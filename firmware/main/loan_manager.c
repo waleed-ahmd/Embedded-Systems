@@ -1,155 +1,238 @@
 #include "loan_manager.h"
-
 #define US_PER_SECOND 1000000LL
 
-static loan_event_t make_event(loan_event_type_t type, item_id_t id,
-    const equipment_item_t *item, int64_t now)
+equipment_type_t equipment_type(item_id_t id)
 {
-    return (loan_event_t){
-        .type = type,
-        .item = id,
-        .loan_id = item->loan_id,
-        .timestamp_us = now,
-        .was_overdue = item->state == ITEM_OVERDUE ||
-            (item->deadline_us != 0 && now >= item->deadline_us)
-    };
+    if ((unsigned)id >= ITEM_COUNT)
+    {
+        return EQUIPMENT_NONE;
+    }
+    return id < ITEM_C01 ? EQUIPMENT_BOARD : EQUIPMENT_CABLE;
 }
 
-/* Clear transaction data only after capturing its event and loan ID. */
-static void clear_loan(equipment_item_t *item)
+static loan_event_t event_for(loan_event_type_t type, item_id_t item, const loan_t *loan,
+                              uint32_t session, int64_t now)
 {
-    item->loan_id = 0;
-    item->pending_deadline_us = 0;
-    item->checkout_time_us = 0;
-    item->deadline_us = 0;
-    item->duration_s = 0;
+    loan_event_t e = {.type = type, .item = item, .session_id = session, .timestamp_us = now};
+    e.equipment_type = equipment_type(item);
+    if (loan)
+    {
+        e.equipment_type = loan->type;
+        e.loan_id = loan->loan_id;
+        e.borrower_id = loan->borrower_id;
+        e.was_overdue = now >= loan->deadline_us;
+    }
+    return e;
 }
 
-loan_result_t loan_reserve(equipment_item_t *item, item_id_t id,
-    uint32_t loan_id, uint32_t duration_s, uint32_t pending_s,
-    int64_t now, loan_event_t *event)
+unsigned station_present(const loan_station_t *s, equipment_type_t type)
+{
+    unsigned n = 0;
+    for (int i = 0; i < ITEM_COUNT; ++i)
+    {
+        if (equipment_type((item_id_t)i) == type && s->slots[i].known && s->slots[i].present)
+        {
+            ++n;
+        }
+    }
+    return n;
+}
+
+unsigned station_available(const loan_station_t *s, equipment_type_t type)
+{
+    unsigned n = 0;
+    if (s->fault || !s->reconciled)
+    {
+        return 0;
+    }
+    for (int i = 0; i < ITEM_COUNT; ++i)
+    {
+        if (equipment_type((item_id_t)i) == type && s->slots[i].known && s->slots[i].present &&
+            !s->slots[i].attention_required)
+        {
+            ++n;
+        }
+    }
+    return n;
+}
+
+/* A mismatch cannot be corrected by guessing whose loan ended. Freeze new
+ * transactions but keep observing switches and running existing deadlines. */
+void station_fault(loan_station_t *s)
+{
+    s->fault = true;
+    s->session = (checkout_session_t){0};
+    for (int i = 0; i < ITEM_COUNT; ++i)
+    {
+        s->slots[i].attention_required = true;
+    }
+}
+
+loan_result_t station_reconcile(loan_station_t *s, int64_t now, loan_event_t *event)
 {
     *event = (loan_event_t){0};
-    if (!loan_id || !duration_s || !pending_s || duration_s > 86400U)
-    {
-        return RESULT_INVALID;
-    }
-    if (item->state != ITEM_AVAILABLE || !item->present || item->attention_required)
-    {
-        return RESULT_NOT_AVAILABLE;
-    }
-    /* Reservation expiry is separate from the loan deadline: the loan starts
-     * only when a valid pickup is detected. */
-    item->loan_id = loan_id;
-    item->duration_s = duration_s;
-    item->pending_deadline_us = now + (int64_t)pending_s * US_PER_SECOND;
-    item->state = ITEM_CHECKOUT_PENDING;
-    *event = make_event(EVENT_RESERVED, id, item, now);
-    return RESULT_OK;
-}
-
-/* Explicit operator reconciliation after checking physical equipment and host
- * records. This never discards an active loan. */
-loan_result_t loan_reconcile(equipment_item_t *item, item_id_t id,
-    int64_t now, loan_event_t *event)
-{
-    *event = (loan_event_t){0};
-    if (!item->present || item->loan_id != 0 || item->state == ITEM_UNKNOWN)
+    if (s->session.mode != SESSION_IDLE)
     {
         return RESULT_NOT_READY;
     }
-    item->attention_required = false;
-    item->state = ITEM_AVAILABLE;
-    *event = make_event(EVENT_RECONCILED, id, item, now);
+    for (int i = 0; i < ITEM_COUNT; ++i)
+    {
+        if (!s->slots[i].known || !s->slots[i].present || s->loans[i].active)
+        {
+            return RESULT_NOT_READY;
+        }
+    }
+    /* Operator must also verify persistent host records; firmware cannot do so yet. */
+    for (int i = 0; i < ITEM_COUNT; ++i)
+    {
+        s->slots[i].attention_required = false;
+    }
+    s->fault = false;
+    s->reconciled = true;
+    *event = event_for(EVENT_RECONCILED, ITEM_COUNT, 0, 0, now);
     return RESULT_OK;
 }
 
-loan_event_t loan_presence(equipment_item_t *item, item_id_t id,
-    bool present, int64_t now)
+loan_result_t session_start(loan_station_t *s, session_mode_t mode, uint32_t id, uint32_t borrower,
+                            uint32_t seconds, int64_t now, loan_event_t *event)
 {
-    bool changed = item->present != present;
-    item->present = present;
-    if (item->state == ITEM_UNKNOWN)
+    *event = (loan_event_t){0};
+    if (!borrower || !id || id <= s->last_session_id || !seconds || seconds > 86400U ||
+        (mode != SESSION_CHECKOUT && mode != SESSION_RETURN))
     {
-        /* RAM cannot establish the previous loan after a reboot. */
-        item->state = ITEM_UNAVAILABLE;
-        item->attention_required = true;
+        return RESULT_INVALID;
+    }
+    if (!s->reconciled || s->fault || s->session.mode != SESSION_IDLE)
+    {
+        return RESULT_NOT_READY;
+    }
+    if (mode == SESSION_RETURN)
+    {
+        bool found = false;
+        for (int i = 0; i < ITEM_COUNT; ++i)
+        {
+            found |= s->loans[i].active && s->loans[i].borrower_id == borrower;
+        }
+        if (!found)
+        {
+            return RESULT_MISMATCH;
+        }
+    }
+    else if (!station_available(s, EQUIPMENT_BOARD) && !station_available(s, EQUIPMENT_CABLE))
+    {
+        return RESULT_NOT_AVAILABLE;
+    }
+    s->session =
+        (checkout_session_t){mode, id, borrower, now, now + (int64_t)seconds * US_PER_SECOND};
+    s->last_session_id = id;
+    *event = event_for(EVENT_SESSION_STARTED, ITEM_COUNT, 0, id, now);
+    event->borrower_id = borrower;
+    return RESULT_OK;
+}
+
+static loan_event_t close_session(loan_station_t *s, loan_event_type_t type, int64_t now)
+{
+    loan_event_t e = event_for(type, ITEM_COUNT, 0, s->session.id, now);
+    e.borrower_id = s->session.borrower_id;
+    s->session = (checkout_session_t){0};
+    return e;
+}
+
+loan_result_t session_finish(loan_station_t *s, uint32_t id, int64_t now, loan_event_t *event)
+{
+    *event = (loan_event_t){0};
+    if (!id || s->session.id != id || now >= s->session.expires_us)
+    {
+        return RESULT_MISMATCH;
+    }
+    *event = close_session(s, EVENT_SESSION_FINISHED, now);
+    return RESULT_OK;
+}
+
+loan_event_t session_expire(loan_station_t *s, int64_t now)
+{
+    if (s->session.mode != SESSION_IDLE && now >= s->session.expires_us)
+    {
+        return close_session(s, EVENT_SESSION_EXPIRED, now);
+    }
+    return (loan_event_t){0};
+}
+
+loan_event_t station_presence(loan_station_t *s, item_id_t id, bool present, int64_t now,
+                              uint32_t duration_s)
+{
+    if ((unsigned)id >= ITEM_COUNT)
+    {
+        return (loan_event_t){0};
+    }
+    equipment_slot_t *slot = &s->slots[id];
+    bool changed = slot->present != present;
+    slot->present = present; /* Always record reality, including invalid returns. */
+    if (!slot->known)
+    {
+        slot->known = true;
+        slot->attention_required = true;
         return (loan_event_t){0};
     }
     if (!changed)
     {
         return (loan_event_t){0};
     }
-    if (!present)
+    equipment_type_t type = equipment_type(id);
+    checkout_session_t session = s->session;
+    bool valid = s->reconciled && !s->fault && !slot->attention_required &&
+                 now >= session.opened_us && now < session.expires_us;
+    if (!present && valid && session.mode == SESSION_CHECKOUT && duration_s &&
+        duration_s <= 86400U && s->next_loan_id < UINT32_MAX)
     {
-        if (item->state == ITEM_CHECKOUT_PENDING &&
-            now < item->pending_deadline_us && !item->attention_required)
+        for (int i = 0; i < ITEM_COUNT; ++i)
         {
-            /* Start the full loan duration at physical removal, not reservation. */
-            item->state = ITEM_ON_LOAN;
-            item->checkout_time_us = now;
-            item->deadline_us = now + (int64_t)item->duration_s * US_PER_SECOND;
-            item->pending_deadline_us = 0;
-            return make_event(EVENT_CHECKOUT, id, item, now);
+            loan_t *loan = &s->loans[i];
+            if (loan->active)
+            {
+                continue;
+            }
+            *loan = (loan_t){.active = true,
+                             .loan_id = ++s->next_loan_id,
+                             .borrower_id = session.borrower_id,
+                             .type = type,
+                             .checkout_time_us = now,
+                             .deadline_us = now + (int64_t)duration_s * US_PER_SECOND};
+            return event_for(EVENT_CHECKOUT, id, loan, session.id, now);
         }
-        if (item->state == ITEM_AVAILABLE || item->state == ITEM_CHECKOUT_PENDING)
+    }
+    if (present && valid && session.mode == SESSION_RETURN)
+    {
+        loan_t *oldest = 0;
+        for (int i = 0; i < ITEM_COUNT; ++i)
         {
-            loan_event_t e = make_event(EVENT_UNEXPECTED_REMOVAL, id, item, now);
-            clear_loan(item);
-            item->state = ITEM_UNAVAILABLE;
-            item->attention_required = true;
+            loan_t *loan = &s->loans[i];
+            if (loan->active && loan->borrower_id == session.borrower_id && loan->type == type &&
+                (!oldest || loan->loan_id < oldest->loan_id))
+            {
+                oldest = loan;
+            }
+        }
+        if (oldest)
+        {
+            loan_event_t e = event_for(EVENT_RETURN, id, oldest, session.id, now);
+            *oldest = (loan_t){0};
             return e;
         }
     }
-    else if ((item->state == ITEM_ON_LOAN || item->state == ITEM_OVERDUE)
-        && !item->attention_required)
-    {
-        /* Capture the loan ID and lateness before clearing the transaction.
-         * An attention flag prevents an uncertain reading from closing a loan. */
-        loan_event_t e = make_event(EVENT_RETURN, id, item, now);
-        clear_loan(item);
-        item->state = ITEM_AVAILABLE;
-        return e;
-    }
-    return (loan_event_t){0};
+    station_fault(s);
+    loan_event_t e = event_for(present ? EVENT_UNEXPECTED_RETURN : EVENT_UNEXPECTED_REMOVAL, id, 0,
+                               session.id, now);
+    e.borrower_id = session.borrower_id;
+    return e;
 }
 
-loan_event_t loan_tick(equipment_item_t *item, item_id_t id, int64_t now)
+loan_event_t loan_tick(loan_t *loan, int64_t now)
 {
-    if (item->state == ITEM_CHECKOUT_PENDING && now >= item->pending_deadline_us)
+    if (loan->active && !loan->overdue && now >= loan->deadline_us)
     {
-        loan_event_t e = make_event(EVENT_CANCELLED, id, item, now);
-        clear_loan(item);
-        item->state = item->present && !item->attention_required
-            ? ITEM_AVAILABLE
-            : ITEM_UNAVAILABLE;
-        return e;
-    }
-    if (item->state == ITEM_ON_LOAN && now >= item->deadline_us)
-    {
-        item->state = ITEM_OVERDUE;
-        return make_event(EVENT_OVERDUE, id, item, now);
+        loan->overdue = true;
+        return event_for(EVENT_OVERDUE, ITEM_COUNT, loan, 0, now);
     }
     return (loan_event_t){0};
-}
-
-const char *loan_state_name(item_state_t state)
-{
-    switch (state)
-    {
-    case ITEM_UNKNOWN:
-        return "UNKNOWN";
-    case ITEM_AVAILABLE:
-        return "AVAILABLE";
-    case ITEM_CHECKOUT_PENDING:
-        return "CHECKOUT_PENDING";
-    case ITEM_ON_LOAN:
-        return "ON_LOAN";
-    case ITEM_OVERDUE:
-        return "OVERDUE";
-    case ITEM_UNAVAILABLE:
-        return "UNAVAILABLE";
-    default:
-        return "INVALID";
-    }
 }

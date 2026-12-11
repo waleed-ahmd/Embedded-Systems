@@ -8,23 +8,22 @@ static void emit(const station_queues_t *q, station_status_t *s, loan_event_t e)
 {
     if (e.type != EVENT_NONE && xQueueSend(q->event_queue, &e, 0) != pdTRUE)
     {
-        /* Explicit gap: event stream is not a durable audit log. */
         ++s->lost_events;
+        station_fault(&s->station);
     }
 }
 
 static void publish(const station_queues_t *q, station_status_t *s)
 {
-    /* Each LED summarises all items, so several colours can be on at once. */
-    bool green = false;
-    bool amber = false;
-    bool red = false;
+    loan_station_t *station = &s->station;
+    bool green =
+        station_available(station, EQUIPMENT_BOARD) || station_available(station, EQUIPMENT_CABLE);
+    bool amber = station->session.mode != SESSION_IDLE;
+    bool red = station->fault;
     for (int i = 0; i < ITEM_COUNT; ++i)
     {
-        const equipment_item_t *item = &s->items[i];
-        green |= item->state == ITEM_AVAILABLE && !item->attention_required;
-        amber |= item->state == ITEM_ON_LOAN || item->state == ITEM_OVERDUE;
-        red |= item->attention_required || item->state == ITEM_OVERDUE;
+        amber |= station->loans[i].active;
+        red |= station->slots[i].attention_required || station->loans[i].overdue;
     }
 #if USE_GREEN_LED
     ESP_ERROR_CHECK(hardware_set_led(LED_GREEN, green));
@@ -39,15 +38,12 @@ static void publish(const station_queues_t *q, station_status_t *s)
     (void)amber;
     (void)red;
     s->timestamp_us = esp_timer_get_time();
-    /* Status is a latest-value snapshot; events use their own FIFO queue. */
     xQueueOverwrite(q->status_queue, s);
 }
 
 void controller_task(void *pvParameters)
 {
     const station_queues_t *q = pvParameters;
-    /* This task alone owns and modifies the loan states. Other tasks exchange
-     * copied messages rather than accessing this state directly. */
     station_status_t s = {0};
     sensor_event_t reading;
     station_command_t cmd;
@@ -58,38 +54,50 @@ void controller_task(void *pvParameters)
         TickType_t wait = pdMS_TO_TICKS(CONTROL_WAIT_MS);
         if (xQueueReceive(q->sensor_queue, &reading, wait ? wait : 1) == pdTRUE)
         {
-            /* A sequence gap means a physical transition may have been lost.
-             * Preserve outstanding loans and require operator recovery. */
             if (reading.sequence != s.sensor_sequence + 1U)
             {
-                for (int i = 0; i < ITEM_COUNT; ++i)
-                {
-                    s.items[i].attention_required = true;
-                }
+                station_fault(&s.station);
                 ++s.lost_events;
             }
-            emit(q, &s, loan_presence(&s.items[ITEM_BOARD], ITEM_BOARD,
-                reading.presence.board_present, reading.timestamp_us));
-            emit(q, &s, loan_presence(&s.items[ITEM_CABLE], ITEM_CABLE,
-                reading.presence.cable_present, reading.timestamp_us));
+            for (int i = 0; i < ITEM_COUNT; ++i)
+            {
+                /* Reserve event space before any transition that could close a loan. */
+                if (s.station.slots[i].known &&
+                    s.station.slots[i].present != reading.presence.present[i] &&
+                    !uxQueueSpacesAvailable(q->event_queue))
+                {
+                    station_fault(&s.station);
+                }
+                emit(q, &s,
+                     station_presence(&s.station, (item_id_t)i, reading.presence.present[i],
+                                      reading.timestamp_us, DEFAULT_LOAN_DURATION_S));
+            }
             s.sensor_sequence = reading.sequence;
             s.sensors_ready = true;
             dirty = true;
         }
-        /* Check deadlines even when no sensor transition has arrived. */
+        /* Drain older sensor observations before changing session boundaries. */
+        bool pending_readings = uxQueueMessagesWaiting(q->sensor_queue) != 0;
         int64_t now = esp_timer_get_time();
+        if (!pending_readings)
+        {
+            loan_event_t expired = session_expire(&s.station, now);
+            if (expired.type != EVENT_NONE)
+            {
+                emit(q, &s, expired);
+                dirty = true;
+            }
+        }
         for (int i = 0; i < ITEM_COUNT; ++i)
         {
-            loan_event_t e = loan_tick(&s.items[i], (item_id_t)i, now);
+            loan_event_t e = loan_tick(&s.station.loans[i], now);
             if (e.type != EVENT_NONE)
             {
                 emit(q, &s, e);
                 dirty = true;
             }
         }
-        /* Only the controller produces ACKs. Reserve space before consuming a
-         * command; a stalled communication task cannot block local control. */
-        if (uxQueueSpacesAvailable(q->ack_queue) > 0 &&
+        if (!pending_readings && uxQueueSpacesAvailable(q->ack_queue) > 0 &&
             xQueueReceive(q->command_queue, &cmd, 0) == pdTRUE)
         {
             loan_event_t e = {0};
@@ -98,22 +106,24 @@ void controller_task(void *pvParameters)
             {
                 result = RESULT_OK;
             }
-            else if (!s.sensors_ready)
+            else if (!s.sensors_ready || !uxQueueSpacesAvailable(q->event_queue))
             {
                 result = RESULT_NOT_READY;
             }
-            else if ((unsigned)cmd.item < ITEM_COUNT)
+            else if (cmd.type == COMMAND_RECONCILE)
             {
-                equipment_item_t *item = &s.items[cmd.item];
-                if (cmd.type == COMMAND_REGISTER_CHECKOUT)
-                {
-                    result = loan_reserve(item, cmd.item, cmd.loan_id,
-                        DEFAULT_LOAN_DURATION_S, PENDING_CHECKOUT_S, now, &e);
-                }
-                else if (cmd.type == COMMAND_RECONCILE)
-                {
-                    result = loan_reconcile(item, cmd.item, now, &e);
-                }
+                result = station_reconcile(&s.station, now, &e);
+            }
+            else if (cmd.type == COMMAND_START_CHECKOUT || cmd.type == COMMAND_START_RETURN)
+            {
+                result = session_start(&s.station,
+                                       cmd.type == COMMAND_START_CHECKOUT ? SESSION_CHECKOUT
+                                                                          : SESSION_RETURN,
+                                       cmd.session_id, cmd.borrower_id, SESSION_TIMEOUT_S, now, &e);
+            }
+            else if (cmd.type == COMMAND_FINISH_SESSION)
+            {
+                result = session_finish(&s.station, cmd.session_id, now, &e);
             }
             emit(q, &s, e);
             command_ack_t ack = {cmd.command_id, result};

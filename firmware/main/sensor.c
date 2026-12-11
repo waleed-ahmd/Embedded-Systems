@@ -21,12 +21,11 @@ static void setup_interrupts(void)
 {
     TaskHandle_t task = xTaskGetCurrentTaskHandle();
     ESP_ERROR_CHECK(gpio_install_isr_service(0));
-    const gpio_num_t pins[] = {BOARD_SWITCH_GPIO, CABLE_SWITCH_GPIO};
-    for (int i = 0; i < 2; ++i)
+    for (int i = 0; i < ITEM_COUNT; ++i)
     {
-        ESP_ERROR_CHECK(gpio_set_intr_type(pins[i], GPIO_INTR_ANYEDGE));
-        ESP_ERROR_CHECK(gpio_isr_handler_add(pins[i], switch_isr, task));
-        ESP_ERROR_CHECK(gpio_intr_enable(pins[i]));
+        ESP_ERROR_CHECK(gpio_set_intr_type(switch_pins[i], GPIO_INTR_ANYEDGE));
+        ESP_ERROR_CHECK(gpio_isr_handler_add(switch_pins[i], switch_isr, task));
+        ESP_ERROR_CHECK(gpio_intr_enable(switch_pins[i]));
     }
 }
 #endif
@@ -39,10 +38,10 @@ void sensor_task(void *pvParameters)
     bool retry = false;
 #if !SIMULATE_SENSORS
     setup_interrupts();
-    bool candidate[2] = {false};
-    bool stable[2] = {false};
-    bool ready[2] = {false};
-    int64_t since[2] = {0};
+    bool candidate[ITEM_COUNT] = {false};
+    bool stable[ITEM_COUNT] = {false};
+    bool ready[ITEM_COUNT] = {false};
+    int64_t since[ITEM_COUNT] = {0};
     bool initial = true;
     bool published = false;
 #endif
@@ -53,15 +52,14 @@ void sensor_task(void *pvParameters)
         bool changed = true;
 #if !SIMULATE_SENSORS
         int64_t now = esp_timer_get_time();
-        bool levels[] = {raw.board_present, raw.cable_present};
         changed = false;
         /* Independent stability windows: bouncing on one slot does not
          * restart the other slot's debounce timer. */
-        for (int i = 0; i < 2; ++i)
+        for (int i = 0; i < ITEM_COUNT; ++i)
         {
-            if (initial || levels[i] != candidate[i])
+            if (initial || raw.present[i] != candidate[i])
             {
-                candidate[i] = levels[i];
+                candidate[i] = raw.present[i];
                 since[i] = now;
             }
             if (now - since[i] >= (int64_t)SENSOR_DEBOUNCE_MS * 1000 &&
@@ -73,8 +71,13 @@ void sensor_task(void *pvParameters)
             }
         }
         initial = false;
-        output = (equipment_presence_t){stable[0], stable[1]};
-        if (!ready[0] || !ready[1])
+        bool all_ready = true;
+        for (int i = 0; i < ITEM_COUNT; ++i)
+        {
+            output.present[i] = stable[i];
+            all_ready &= ready[i];
+        }
+        if (!all_ready)
         {
             changed = false;
         }
