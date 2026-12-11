@@ -35,6 +35,8 @@ typedef struct
     bool known;
     bool present;
     bool attention_required;
+    /* A return placed before identification must be lifted and reinserted. */
+    bool return_pending;
 } equipment_slot_t;
 
 typedef struct
@@ -79,7 +81,8 @@ typedef enum
     EVENT_RECONCILED,
     EVENT_SESSION_STARTED,
     EVENT_SESSION_FINISHED,
-    EVENT_SESSION_EXPIRED
+    EVENT_SESSION_EXPIRED,
+    EVENT_RETURN_PENDING
 } loan_event_type_t;
 
 typedef struct

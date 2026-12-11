@@ -18,11 +18,19 @@ occupancy and borrower loans are separate records.
    any empty bay closes that borrower's oldest active loan of the corresponding
    equipment type. The original slot is irrelevant. Return events retain the
    loan ID, borrower ID, return session ID and lateness.
-5. An unexpected removal, insertion, or lost sensor/event message latches a
+5. Inserting an item without a return session emits `RETURN_PENDING`. Its slot
+   is marked `return_pending`, its loan stays active, and new checkouts are
+   blocked. Identify the borrower by opening a return session, then lift and
+   replace each pending item. Starting the session alone does not close loans.
+   The borrower must have enough matching loans for all pending equipment types.
+   The serial log prompts for identification; the website interface is not built yet.
+6. An unexpected removal, a mismatched return during a live session, or a lost sensor/event message latches a
    station fault. Physical readings continue to update and active loan deadlines
    continue to run, but new transactions are blocked. No unrelated loan is closed.
    Recovery with active loans requires a future operator workflow.
-   Students must start the correct session before touching equipment.
+   Students should start the correct session before touching equipment; early
+   returns can use the retry flow above. Pending returns and loans remain in RAM
+   only, and deadlines continue until a valid return is completed.
 
 Only one checkout or return session may be active at a time. Physical counts
 are still reported when a fault occurs; available-to-borrow counts become zero.
@@ -78,7 +86,7 @@ these settings to your wiring before enabling physical inputs or additional LEDs
 
 Enabled LEDs summarise all six bays and loans: green indicates an available item without an
 attention flag, amber indicates an active session or loan, and red indicates an
-attention flag or overdue item. Several colours may be active together.
+attention flag, pending return, fault or overdue item. Several colours may be active together.
 
 | Setting | Checked-in value | Purpose |
 | --- | --- | --- |
@@ -157,7 +165,7 @@ bash scripts/test-native.sh
 
 That script writes test results and coverage data to `build_ci/native/`. Tests
 cover startup reconciliation, six simultaneous loans, different-slot returns,
-borrower/type isolation, independent deadlines, session expiry and invalid returns. They do not
+borrower/type isolation, independent deadlines, pending-return retries, session expiry and invalid returns. They do not
 validate physical GPIO operation or real-time scheduling on the device.
 
 ## Continuous integration

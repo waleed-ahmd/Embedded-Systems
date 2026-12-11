@@ -23,7 +23,8 @@ static void publish(const station_queues_t *q, station_status_t *s)
     for (int i = 0; i < ITEM_COUNT; ++i)
     {
         amber |= station->loans[i].active;
-        red |= station->slots[i].attention_required || station->loans[i].overdue;
+        red |= station->slots[i].attention_required || station->slots[i].return_pending ||
+               station->loans[i].overdue;
     }
 #if USE_GREEN_LED
     ESP_ERROR_CHECK(hardware_set_led(LED_GREEN, green));

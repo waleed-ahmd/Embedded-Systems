@@ -25,6 +25,8 @@ static const char *event_name(loan_event_type_t type)
         return "UNEXPECTED_REMOVAL";
     case EVENT_UNEXPECTED_RETURN:
         return "UNEXPECTED_RETURN";
+    case EVENT_RETURN_PENDING:
+        return "RETURN_PENDING";
     case EVENT_RECONCILED:
         return "RECONCILED";
     case EVENT_SESSION_STARTED:
@@ -137,6 +139,13 @@ void communication_task(void *pvParameters)
         }
         while (xQueueReceive(q->event_queue, &e, 0) == pdTRUE)
         {
+            if (e.type == EVENT_RETURN_PENDING)
+            {
+                ESP_LOGW(TAG,
+                         "Return at %s awaiting identification: start your return session, "
+                         "then lift and replace the item",
+                         item_name(e.item));
+            }
             ESP_LOGI(TAG,
                      "EVENT %s slot=%s type=%d loan=%" PRIu32 " borrower=%" PRIu32
                      " session=%" PRIu32 " time_us=%" PRId64 " late=%d",
