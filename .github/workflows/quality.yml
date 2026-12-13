@@ -41,7 +41,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y cppcheck
       - name: Check portable C (blocking)
         run: |
-          cppcheck --std=c11 --enable=warning,performance,portability --error-exitcode=1 -I firmware/main firmware/main/loan_manager.c tests/test_loan_manager.c
+          cppcheck --std=c11 --enable=warning,performance,portability --error-exitcode=1 -I firmware/main firmware/main/loan_manager.c firmware/main/proto.c tests/test_loan_manager.c tests/test_proto.c
       - name: Inspect ESP-IDF sources (advisory, SDK headers unavailable)
         shell: bash
         run: |

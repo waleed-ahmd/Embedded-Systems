@@ -6,6 +6,7 @@ idf_component_register(
         "controller.c"
         "communication.c"
         "loan_manager.c"
+        "proto.c"
 
     INCLUDE_DIRS
         "."

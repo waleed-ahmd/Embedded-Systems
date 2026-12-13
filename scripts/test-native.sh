@@ -4,9 +4,13 @@ cd "$(dirname "$0")/.."
 mkdir -p build_ci/native
 # Native tests deliberately exclude hardware/FreeRTOS dependencies.
 flags=(-std=c11 -Wall -Wextra -Werror -g -O0 -I firmware/main)
-cc "${flags[@]}" -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer \
+sanitize=(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+cc "${flags[@]}" "${sanitize[@]}" \
   firmware/main/loan_manager.c tests/test_loan_manager.c -o build_ci/native/test-sanitized
 build_ci/native/test-sanitized | tee build_ci/native/test-results.txt
+cc "${flags[@]}" "${sanitize[@]}" \
+  firmware/main/proto.c firmware/main/loan_manager.c tests/test_proto.c -o build_ci/native/test-proto
+build_ci/native/test-proto | tee -a build_ci/native/test-results.txt
 python3 tests/test_controller.py
 # Separate executable for coverage: no mixing sanitizer and coverage data.
 rm -f build_ci/native/*.gcda build_ci/native/*.gcno

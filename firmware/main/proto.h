@@ -1,0 +1,140 @@
+/*
+ * Laptop <-> station protocol over USB serial: framing, CRC and message packing (from L15).
+ *
+ * Frame on the wire:   COBS( message bytes + CRC-16 ) followed by 0x00
+ * Message bytes:       version(1) type(1) seq(2, LE) payload(0..MSG_MAX_PAYLOAD)
+ * CRC:                 CRC-16/CCITT-FALSE over the message bytes, little-endian
+ *
+ * Pure C, no ESP-IDF: the same file builds on a laptop (tests/test_proto.c),
+ * and host/agent.py implements the same rules in Python.
+ */
+#pragma once
+#include <stdint.h>
+#include <stddef.h>
+#include <stdbool.h>
+#include "loan_manager.h"
+
+#define PROTO_VERSION 1
+#define MSG_HEADER_LEN 4
+#define MSG_MAX_PAYLOAD 128 /* lab used 32; STATUS needs 28 + 14 * 6 = 112 */
+#define MSG_MAX_LEN (MSG_HEADER_LEN + MSG_MAX_PAYLOAD)
+#define FRAME_MAX_RAW (MSG_MAX_LEN + 2)                          /* + CRC */
+#define FRAME_MAX_WIRE (FRAME_MAX_RAW + FRAME_MAX_RAW / 254 + 2) /* COBS overhead + 0x00 */
+
+#define STATUS_FIXED_LEN 28 /* STATUS bytes before the loan list */
+#define STATUS_LOAN_LEN 14  /* bytes per active loan */
+#define EVENT_LEN 20
+#define NO_BAY 0xFF /* EVENT bay field for events without a bay */
+
+/* STATUS flags byte */
+#define FLAG_SENSORS_READY (1u << 0)
+#define FLAG_RECONCILED (1u << 1)
+#define FLAG_FAULT (1u << 2)
+
+/* message types */
+enum
+{
+    MSG_STATUS = 0x01,         /* device -> host: station snapshot             */
+    MSG_EVENT = 0x02,          /* device -> host: one loan event               */
+    MSG_ACK = 0x03,            /* device -> host: u16 acked_seq, u8 status     */
+    MSG_GET_STATUS = 0x04,     /* host -> device: no payload                   */
+    MSG_RECONCILE = 0x05,      /* host -> device: no payload                   */
+    MSG_START_CHECKOUT = 0x06, /* host -> device: u32 session_id, u32 borrower */
+    MSG_START_RETURN = 0x07,   /* host -> device: u32 session_id, u32 borrower */
+    MSG_FINISH_SESSION = 0x08, /* host -> device: u32 session_id               */
+    MSG_SIM_BAY = 0x09,        /* host -> device: u8 bay, u8 present           */
+};
+
+/* ACK status */
+enum
+{
+    ACK_OK = 0,
+    ACK_BAD_VERSION = 1,
+    ACK_BAD_TYPE = 2,
+    ACK_BAD_VALUE = 3,
+    ACK_BUSY = 4,          /* command queue full: retry later */
+    ACK_NOT_READY = 5,     /* not reconciled, fault, or a session already open */
+    ACK_NOT_AVAILABLE = 6, /* nothing left to borrow */
+    ACK_MISMATCH = 7,      /* wrong session id, or no loans for this borrower */
+};
+
+typedef struct
+{
+    uint8_t version;
+    uint8_t type;
+    uint16_t seq;
+    uint8_t payload[MSG_MAX_PAYLOAD];
+    uint8_t payload_len;
+} msg_t;
+
+/* A checked command from the host. Only the fields its type uses are set. */
+typedef struct
+{
+    uint8_t type;
+    uint16_t seq;
+    uint32_t session_id;
+    uint32_t borrower_id;
+    uint8_t bay;
+    bool present;
+} proto_cmd_t;
+
+/* ---- building blocks ---- */
+uint16_t crc16_ccitt(const uint8_t *data, size_t len);
+size_t cobs_encode(const uint8_t *in, size_t len, uint8_t *out);
+int cobs_decode(const uint8_t *in, size_t len, uint8_t *out, size_t out_max);
+
+/* ---- explicit little-endian serialisation ---- */
+static inline void put_u16(uint8_t *p, uint16_t v)
+{
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+}
+
+static inline void put_u32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16);
+    p[3] = (uint8_t)(v >> 24);
+}
+
+static inline uint16_t get_u16(const uint8_t *p)
+{
+    return (uint16_t)(p[0] | p[1] << 8);
+}
+
+static inline uint32_t get_u32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+/* ---- whole frames ---- */
+/* msg -> wire bytes (COBS, CRC, trailing 0x00). Returns bytes written. */
+size_t frame_encode(const msg_t *m, uint8_t out[FRAME_MAX_WIRE]);
+
+/* Byte-at-a-time receiver: feed every received byte in. */
+typedef struct
+{
+    uint8_t buf[FRAME_MAX_WIRE];
+    size_t n;
+    bool overflow;
+    /* statistics: worth reporting, they show link quality */
+    uint32_t good, bad_crc, bad_cobs, too_long;
+} frame_rx_t;
+
+void frame_rx_init(frame_rx_t *rx);
+/* Returns true when *m holds a complete, CRC-checked message. */
+bool frame_rx_byte(frame_rx_t *rx, uint8_t byte, msg_t *m);
+
+/* ---- this project's messages ---- */
+void msg_ack(msg_t *m, uint16_t seq, uint16_t acked_seq, uint8_t status);
+/* Snapshot of the station. now_us is the device uptime used for t_ms and time left. */
+void msg_status(msg_t *m, uint16_t seq, const loan_station_t *s, int64_t now_us, bool sensors_ready,
+                uint32_t lost_events);
+void msg_event(msg_t *m, uint16_t seq, const loan_event_t *e);
+
+/* Checks version, type, payload length and values. Returns ACK_OK and fills *cmd,
+ * or the ACK status to send back. */
+uint8_t proto_parse_command(const msg_t *m, proto_cmd_t *cmd);
+/* Controller result -> ACK status. */
+uint8_t proto_ack_status(loan_result_t r);
