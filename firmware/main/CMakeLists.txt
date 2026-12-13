@@ -13,6 +13,7 @@ idf_component_register(
 
     PRIV_REQUIRES
         esp_driver_gpio
+        esp_driver_uart
         freertos
         log
         esp_timer

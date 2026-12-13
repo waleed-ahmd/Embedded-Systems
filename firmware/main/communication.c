@@ -1,191 +1,213 @@
+/*
+ * Communication task: the only code that touches UART0, the FireBeetle's USB port.
+ * Commands from the laptop go to the controller's command_queue; ACKs, events and
+ * status snapshots come back as frames (wire format in proto.h).
+ *
+ * One loop, no extra tasks: wait up to COMM_WAIT_MS for UART bytes, then send whatever
+ * the controller has queued. Nothing here waits on the laptop, so control keeps running
+ * with no host connected.
+ *
+ * Duplicate check: the host retries a command with the same seq if its ACK is lost. We
+ * remember the seq of the last command forwarded and, once the controller answers, its
+ * ACK status. A repeat gets the cached ACK again and is never forwarded twice.
+ */
 #include "communication.h"
 #include "config.h"
 #include "messages.h"
+#include "hardware.h"
+#include "proto.h"
+#include "driver/uart.h"
+#include "esp_timer.h"
 #include "esp_log.h"
-#include <inttypes.h>
 
 static const char *TAG = "COMM";
-static const char *item_name(item_id_t id)
+
+static frame_rx_t rx;   /* static: keeps ~160 bytes of buffer off the task stack */
+static uint16_t tx_seq; /* one sequence counter for everything we send */
+
+/* the last command forwarded to the controller */
+static bool last_valid; /* false until the first command */
+static uint16_t last_seq;
+static uint8_t last_type;  /* a new host could reuse a seq by chance, so match the type too */
+static bool last_answered; /* the controller's ACK has come back */
+static uint8_t last_status;
+
+static void send_msg(const msg_t *m)
 {
-    static const char *const names[] = {"B01", "B02", "B03", "C01", "C02", "C03"};
-    return (unsigned)id < ITEM_COUNT ? names[id] : "-";
+    static uint8_t wire[FRAME_MAX_WIRE];
+    size_t n = frame_encode(m, wire);
+    uart_write_bytes(PROTO_UART, wire, n);
 }
 
-static const char *event_name(loan_event_type_t type)
+static void send_ack(uint16_t acked_seq, uint8_t status)
 {
-    switch (type)
+    msg_t m;
+    msg_ack(&m, tx_seq++, acked_seq, status);
+    send_msg(&m);
+}
+
+static command_type_t command_type(uint8_t msg_type)
+{
+    switch (msg_type)
     {
-    case EVENT_CHECKOUT:
-        return "CHECKOUT";
-    case EVENT_RETURN:
-        return "RETURN";
-    case EVENT_OVERDUE:
-        return "OVERDUE";
-    case EVENT_UNEXPECTED_REMOVAL:
-        return "UNEXPECTED_REMOVAL";
-    case EVENT_UNEXPECTED_RETURN:
-        return "UNEXPECTED_RETURN";
-    case EVENT_RETURN_PENDING:
-        return "RETURN_PENDING";
-    case EVENT_RECONCILED:
-        return "RECONCILED";
-    case EVENT_SESSION_STARTED:
-        return "SESSION_STARTED";
-    case EVENT_SESSION_FINISHED:
-        return "SESSION_FINISHED";
-    case EVENT_SESSION_EXPIRED:
-        return "SESSION_EXPIRED";
+    case MSG_RECONCILE:
+        return COMMAND_RECONCILE;
+    case MSG_START_CHECKOUT:
+        return COMMAND_START_CHECKOUT;
+    case MSG_START_RETURN:
+        return COMMAND_START_RETURN;
+    case MSG_FINISH_SESSION:
+        return COMMAND_FINISH_SESSION;
+    case MSG_GET_STATUS: /* the controller ACKs it and publishes a fresh STATUS */
     default:
-        return "NONE";
+        return COMMAND_GET_STATUS;
     }
 }
-#if DEMO_AUTO_CHECKOUT
-static unsigned borrower_loans(const loan_station_t *s, uint32_t borrower)
+
+static void handle(const station_queues_t *q, const msg_t *m)
 {
-    unsigned n = 0;
-    for (int i = 0; i < ITEM_COUNT; ++i)
+    if (m->type == MSG_ACK)
     {
-        if (s->loans[i].active && s->loans[i].borrower_id == borrower)
+        return; /* never ACK an ACK */
+    }
+    proto_cmd_t cmd;
+    uint8_t status = proto_parse_command(m, &cmd);
+    if (status != ACK_OK)
+    {
+        send_ack(cmd.seq, status);
+        return;
+    }
+    /* setting a bay twice is harmless, so SIM_BAY skips the duplicate check */
+    if (cmd.type == MSG_SIM_BAY)
+    {
+        esp_err_t err = hardware_sim_set((item_id_t)cmd.bay, cmd.present);
+        if (err == ESP_OK)
         {
-            ++n;
+            send_ack(cmd.seq, ACK_OK);
+        }
+        else
+        {
+            send_ack(cmd.seq, err == ESP_ERR_NOT_SUPPORTED ? ACK_BAD_TYPE : ACK_BAD_VALUE);
+        }
+        return;
+    }
+    if (last_valid && cmd.seq == last_seq && cmd.type == last_type)
+    {
+        if (last_answered)
+        {
+            send_ack(cmd.seq, last_status);
+        }
+        return; /* otherwise the controller's ACK is still on its way */
+    }
+    station_command_t sc = {
+        .type = command_type(cmd.type),
+        .command_id = cmd.seq,
+        .session_id = cmd.session_id,
+        .borrower_id = cmd.borrower_id,
+    };
+    if (xQueueSend(q->command_queue, &sc, 0) != pdTRUE)
+    {
+        send_ack(cmd.seq, ACK_BUSY); /* not cached, so the host's retry is tried again */
+        return;
+    }
+    last_valid = true;
+    last_seq = cmd.seq;
+    last_type = cmd.type;
+    last_answered = false;
+}
+
+static void read_uart(const station_queues_t *q)
+{
+    uint8_t buf[64];
+    /* Block until at least one byte arrives, then take whatever else is
+     * already buffered. The timeout lets the loop send ACKs and events. */
+    int n = uart_read_bytes(PROTO_UART, buf, 1, pdMS_TO_TICKS(COMM_WAIT_MS));
+    if (n <= 0)
+    {
+        return;
+    }
+    size_t more = 0;
+    uart_get_buffered_data_len(PROTO_UART, &more);
+    if (more > sizeof buf - 1)
+    {
+        more = sizeof buf - 1;
+    }
+    if (more > 0)
+    {
+        int got = uart_read_bytes(PROTO_UART, buf + 1, more, 0);
+        if (got > 0)
+        {
+            n += got;
         }
     }
-    return n;
-}
-/* Commands are advanced only on successful acknowledgement. For physical
- * demo, collect two items per borrower, then return two each in that order. */
-static bool demo_command(const loan_station_t *s, unsigned phase, station_command_t *cmd)
-{
-    *cmd = (station_command_t){.command_id = phase + 1U};
-    switch (phase)
+    for (int i = 0; i < n; i++)
     {
-    case 0:
-        cmd->type = COMMAND_RECONCILE;
-        return true;
-    case 1:
-        cmd->type = COMMAND_START_CHECKOUT;
-        cmd->session_id = 1;
-        cmd->borrower_id = 101;
-        return true;
-    case 2:
-        cmd->type = COMMAND_FINISH_SESSION;
-        cmd->session_id = 1;
-        return borrower_loans(s, 101) >= 2;
-    case 3:
-        cmd->type = COMMAND_START_CHECKOUT;
-        cmd->session_id = 2;
-        cmd->borrower_id = 102;
-        return true;
-    case 4:
-        cmd->type = COMMAND_FINISH_SESSION;
-        cmd->session_id = 2;
-        return borrower_loans(s, 102) >= 2;
-    case 5:
-        cmd->type = COMMAND_START_RETURN;
-        cmd->session_id = 3;
-        cmd->borrower_id = 101;
-        return true;
-    case 6:
-        cmd->type = COMMAND_FINISH_SESSION;
-        cmd->session_id = 3;
-        return borrower_loans(s, 101) == 0;
-    case 7:
-        cmd->type = COMMAND_START_RETURN;
-        cmd->session_id = 4;
-        cmd->borrower_id = 102;
-        return true;
-    case 8:
-        cmd->type = COMMAND_FINISH_SESSION;
-        cmd->session_id = 4;
-        return borrower_loans(s, 102) == 0;
-    default:
-        return false;
+        msg_t m;
+        if (frame_rx_byte(&rx, buf[i], &m))
+        {
+            handle(q, &m);
+        }
     }
 }
-#endif
 
 void communication_task(void *pvParameters)
 {
     const station_queues_t *q = pvParameters;
-    station_status_t s = {0};
+    station_status_t latest = {0}; /* last snapshot from the controller */
+    int64_t last_status_us = 0;
     command_ack_t ack;
     loan_event_t e;
-#if DEMO_AUTO_CHECKOUT
-    unsigned phase = 0;
-    bool waiting = false;
-    bool failed = false;
-    ESP_LOGW(TAG, "TEST MODE: fictional borrowers 101 and 102");
-#endif
+    msg_t m;
+
+    uart_config_t cfg = {
+        .baud_rate = PROTO_BAUD,
+        .data_bits = UART_DATA_8_BITS,
+        .parity = UART_PARITY_DISABLE,
+        .stop_bits = UART_STOP_BITS_1,
+        .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
+        .source_clk = UART_SCLK_DEFAULT,
+    };
+    ESP_ERROR_CHECK(uart_driver_install(PROTO_UART, UART_RX_BUFFER_SIZE, 0, 0, NULL, 0));
+    ESP_ERROR_CHECK(uart_param_config(PROTO_UART, &cfg));
+    frame_rx_init(&rx);
+
+    /* ESP_LOG also writes to UART0 and would corrupt our frames. Boot text sent before
+     * this point is just garbage to the host, which resyncs on the next 0x00. */
+    ESP_LOGI(TAG, "starting protocol on UART0: logging off from here");
+    esp_log_level_set("*", ESP_LOG_NONE);
+
     for (;;)
     {
+        read_uart(q);
+
         while (xQueueReceive(q->ack_queue, &ack, 0) == pdTRUE)
         {
-            ESP_LOGI(TAG, "ACK command=%" PRIu32 " result=%d", ack.command_id, (int)ack.result);
-#if DEMO_AUTO_CHECKOUT
-            if (waiting && ack.command_id == phase + 1U)
+            uint16_t seq = (uint16_t)ack.command_id;
+            uint8_t status = proto_ack_status(ack.result);
+            if (last_valid && seq == last_seq)
             {
-                waiting = false;
-                if (ack.result == RESULT_OK)
-                {
-                    ++phase;
-                }
-                else
-                {
-                    failed = true;
-                    ESP_LOGW(TAG, "Demo stopped: command rejected");
-                }
+                last_answered = true;
+                last_status = status;
             }
-#endif
+            send_ack(seq, status);
         }
+
         while (xQueueReceive(q->event_queue, &e, 0) == pdTRUE)
         {
-            if (e.type == EVENT_RETURN_PENDING)
-            {
-                ESP_LOGW(TAG,
-                         "Return at %s awaiting identification: start your return session, "
-                         "then lift and replace the item",
-                         item_name(e.item));
-            }
-            ESP_LOGI(TAG,
-                     "EVENT %s slot=%s type=%d loan=%" PRIu32 " borrower=%" PRIu32
-                     " session=%" PRIu32 " time_us=%" PRId64 " late=%d",
-                     event_name(e.type), item_name(e.item), (int)e.equipment_type, e.loan_id,
-                     e.borrower_id, e.session_id, e.timestamp_us, e.was_overdue);
+            msg_event(&m, tx_seq++, &e);
+            send_msg(&m);
         }
-        bool fresh = xQueueReceive(q->status_queue, &s, pdMS_TO_TICKS(COMM_WAIT_MS)) == pdTRUE;
-        if (!s.sensors_ready)
+
+        /* send each new snapshot, and at least every STATUS_PERIOD_MS as a heartbeat */
+        bool fresh = xQueueReceive(q->status_queue, &latest, 0) == pdTRUE;
+        int64_t now_us = esp_timer_get_time();
+        bool due = now_us - last_status_us >= (int64_t)STATUS_PERIOD_MS * 1000;
+        if (latest.sensors_ready && (fresh || due))
         {
-            continue;
+            msg_status(&m, tx_seq++, &latest.station, now_us, latest.sensors_ready,
+                       latest.lost_events);
+            send_msg(&m);
+            last_status_us = now_us;
         }
-        if (fresh)
-        {
-            ESP_LOGI(TAG,
-                     "Available boards=%u/3 cables=%u/3 session=%" PRIu32 " fault=%d gaps=%" PRIu32,
-                     station_available(&s.station, EQUIPMENT_BOARD),
-                     station_available(&s.station, EQUIPMENT_CABLE), s.station.session.id,
-                     s.station.fault, s.lost_events);
-            ESP_LOGI(TAG, "Physically present boards=%u/3 cables=%u/3",
-                     station_present(&s.station, EQUIPMENT_BOARD),
-                     station_present(&s.station, EQUIPMENT_CABLE));
-            for (int i = 0; i < ITEM_COUNT; ++i)
-            {
-                const loan_t *loan = &s.station.loans[i];
-                if (loan->active)
-                {
-                    ESP_LOGI(TAG,
-                             "LOAN id=%" PRIu32 " borrower=%" PRIu32 " type=%d deadline=%" PRId64
-                             " overdue=%d",
-                             loan->loan_id, loan->borrower_id, (int)loan->type, loan->deadline_us,
-                             loan->overdue);
-                }
-            }
-        }
-#if DEMO_AUTO_CHECKOUT
-        station_command_t cmd;
-        if (!failed && !waiting && !s.station.fault && demo_command(&s.station, phase, &cmd))
-        {
-            waiting = xQueueSend(q->command_queue, &cmd, 0) == pdTRUE;
-        }
-#endif
     }
 }
