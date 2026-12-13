@@ -1,0 +1,64 @@
+"""Check the Python codec against the C implementation (firmware/main/proto.c).
+   python3 host/test_codec.py   (no hardware or pyserial needed)"""
+import random, struct
+from agent import (crc16_ccitt, cobs_encode, cobs_decode, frame_encode, frame_decode,
+                   parse_status, parse_event, parse_bay, event_text, START_CHECKOUT)
+
+assert crc16_ccitt(b"123456789") == 0x29B1
+assert cobs_encode(bytes([0x11, 0x22, 0x00, 0x33])) == bytes([0x03, 0x11, 0x22, 0x02, 0x33])
+assert cobs_encode(bytes(range(1, 255))) == b"\xff" + bytes(range(1, 255)) + b"\x01"
+
+# the shared test vector, also checked byte for byte by tests/test_proto.c
+c_frame = bytes.fromhex("060106020107010102650101035e6100")
+assert frame_encode(START_CHECKOUT, 0x0102, struct.pack("<II", 7, 101)) == c_frame
+v, t, seq, payload = frame_decode(c_frame[:-1])
+assert (v, t, seq) == (1, START_CHECKOUT, 0x0102) and struct.unpack("<II", payload) == (7, 101)
+
+# every single-bit flip is caught (COBS or CRC)
+for i in range(len(c_frame) - 1):
+    for bit in range(8):
+        bad = bytearray(c_frame[:-1])
+        bad[i] ^= 1 << bit
+        try:
+            for body in bytes(bad).split(b"\x00"):   # a flip can make a 0x00 and split the frame
+                frame_decode(body)
+            assert False, f"flip at byte {i} bit {bit} passed"
+        except ValueError:
+            pass
+
+# STATUS: B01 out on loan to 101, C01 overdue, checkout session 3 open
+status = struct.pack("<IBBBBBBBIIHIHB", 123456, 0b110110, 0b000001, 0b000010, 0b011,
+                     2, 1, 1, 3, 101, 42, 3, 5, 2)
+status += struct.pack("<IIBBI", 1, 101, 0, 0, 2) + struct.pack("<IIBBI", 2, 102, 1, 1, 0)
+assert len(status) == 28 + 2 * 14
+s = parse_status(status)
+assert s["t_ms"] == 123456 and s["present"] == 0b110110 and s["attention"] == 1
+assert s["pending"] == 2 and s["sensors_ready"] and s["reconciled"] and not s["fault"]
+assert (s["boards_free"], s["cables_free"], s["mode"]) == (2, 1, 1)
+assert (s["session_id"], s["borrower"], s["left_s"]) == (3, 101, 42)
+assert (s["last_session_id"], s["lost_events"]) == (3, 5)
+assert s["loans"] == [{"loan_id": 1, "borrower": 101, "type": 0, "overdue": 0, "left_s": 2},
+                      {"loan_id": 2, "borrower": 102, "type": 1, "overdue": 1, "left_s": 0}]
+for bad in (status[:-1], status[:27], status + b"\x00"):
+    try:
+        parse_status(bad)
+        assert False, "wrong STATUS length accepted"
+    except ValueError:
+        pass
+
+# EVENT: checkout of B01 for borrower 101 in session 3
+e = parse_event(struct.pack("<BBBBIIII", 1, 0, 0, 0, 7, 101, 3, 99000))
+assert e == {"event": 1, "bay": 0, "type": 0, "late": 0, "loan_id": 7, "borrower": 101,
+             "session_id": 3, "t_ms": 99000}
+assert event_text(e) == "EVENT checkout B01 board loan=7 borrower=101 session=3"
+none = parse_event(struct.pack("<BBBBIIII", 6, 0xFF, 2, 0, 0, 0, 0, 5))
+assert event_text(none) == "EVENT reconciled"
+
+assert [parse_bay(b) for b in ("B01", "b2", "B3", "C01", "c2", "C03")] == [0, 1, 2, 3, 4, 5]
+
+random.seed(2)
+for _ in range(2000):
+    data = bytes(random.choice([0, random.randrange(256)]) for _ in range(random.randrange(600)))
+    enc = cobs_encode(data)
+    assert 0 not in enc and cobs_decode(enc) == data
+print("codec matches the C implementation")

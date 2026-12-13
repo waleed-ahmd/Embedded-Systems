@@ -12,6 +12,7 @@ cc "${flags[@]}" "${sanitize[@]}" \
   firmware/main/proto.c firmware/main/loan_manager.c tests/test_proto.c -o build_ci/native/test-proto
 build_ci/native/test-proto | tee -a build_ci/native/test-results.txt
 python3 tests/test_controller.py
+python3 host/test_codec.py
 # Separate executable for coverage: no mixing sanitizer and coverage data.
 rm -f build_ci/native/*.gcda build_ci/native/*.gcno
 cc "${flags[@]}" --coverage -c firmware/main/loan_manager.c -o build_ci/native/loan_manager.o
