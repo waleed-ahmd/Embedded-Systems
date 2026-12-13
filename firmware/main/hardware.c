@@ -1,6 +1,7 @@
 #include "hardware.h"
 #include "config.h"
 
+#include <stdatomic.h>
 #include "driver/gpio.h"
 #include "esp_log.h"
 
@@ -8,6 +9,12 @@ const gpio_num_t switch_pins[ITEM_COUNT] = {B01_SWITCH_GPIO, B02_SWITCH_GPIO, B0
                                             C01_SWITCH_GPIO, C02_SWITCH_GPIO, C03_SWITCH_GPIO};
 
 static const char *TAG = "HARDWARE";
+
+#if SIMULATE_SENSORS
+/* Bit i = bay i present, all six at boot. Written by the communication task (SIM_BAY)
+ * and read by the sensor task, so atomic (L7). */
+static atomic_uint sim_mask = (1u << ITEM_COUNT) - 1u;
+#endif
 
 /*
  * Configure a GPIO pin as an LED output.
@@ -126,23 +133,10 @@ equipment_presence_t hardware_read_presence(void)
 {
     equipment_presence_t presence = {0};
 #if SIMULATE_SENSORS
-    /* One deterministic demo: two students collect and return to swapped bays. */
-    static unsigned step = 0;
+    unsigned mask = atomic_load(&sim_mask);
     for (int i = 0; i < ITEM_COUNT; ++i)
     {
-        presence.present[i] = true;
-    }
-    if (step >= 3 && step < 10)
-    {
-        presence.present[ITEM_B01] = presence.present[ITEM_C01] = false;
-    }
-    if (step >= 6 && step < 8)
-    {
-        presence.present[ITEM_B02] = presence.present[ITEM_C02] = false;
-    }
-    if (step < 11)
-    {
-        ++step;
+        presence.present[i] = (mask >> i) & 1u;
     }
 #else
     for (int i = 0; i < ITEM_COUNT; ++i)
@@ -151,4 +145,27 @@ equipment_presence_t hardware_read_presence(void)
     }
 #endif
     return presence;
+}
+
+esp_err_t hardware_sim_set(item_id_t bay, bool present)
+{
+#if SIMULATE_SENSORS
+    if ((unsigned)bay >= ITEM_COUNT)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (present)
+    {
+        atomic_fetch_or(&sim_mask, 1u << bay);
+    }
+    else
+    {
+        atomic_fetch_and(&sim_mask, ~(1u << bay));
+    }
+    return ESP_OK;
+#else
+    (void)bay;
+    (void)present;
+    return ESP_ERR_NOT_SUPPORTED;
+#endif
 }

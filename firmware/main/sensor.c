@@ -7,7 +7,7 @@
 
 #if !SIMULATE_SENSORS
 /* Keep interrupts short: debounce and queue operations run in the task. */
-static void switch_isr(void *arg)
+static void IRAM_ATTR switch_isr(void *arg)
 {
     BaseType_t woken = pdFALSE;
     vTaskNotifyGiveFromISR((TaskHandle_t)arg, &woken);
@@ -36,23 +36,21 @@ void sensor_task(void *pvParameters)
     /* Increment for every send attempt so queue overflow is detectable. */
     uint32_t seq = 0;
     bool retry = false;
-#if !SIMULATE_SENSORS
-    setup_interrupts();
     bool candidate[ITEM_COUNT] = {false};
     bool stable[ITEM_COUNT] = {false};
     bool ready[ITEM_COUNT] = {false};
     int64_t since[ITEM_COUNT] = {0};
     bool initial = true;
     bool published = false;
+#if !SIMULATE_SENSORS
+    setup_interrupts();
 #endif
     for (;;)
     {
         equipment_presence_t raw = hardware_read_presence();
-        equipment_presence_t output = raw;
-        bool changed = true;
-#if !SIMULATE_SENSORS
+        equipment_presence_t output = {0};
         int64_t now = esp_timer_get_time();
-        changed = false;
+        bool changed = false;
         /* Independent stability windows: bouncing on one slot does not
          * restart the other slot's debounce timer. */
         for (int i = 0; i < ITEM_COUNT; ++i)
@@ -86,7 +84,6 @@ void sensor_task(void *pvParameters)
             changed = true;
             published = true;
         }
-#endif
         if (changed || retry)
         {
             sensor_event_t event = {output, ++seq, esp_timer_get_time()};
@@ -94,13 +91,10 @@ void sensor_task(void *pvParameters)
              * On saturation retry a current snapshot; sequence gap is visible. */
             retry = xQueueSend(q->sensor_queue, &event, 0) != pdTRUE;
         }
-#if SIMULATE_SENSORS
-        vTaskDelay(pdMS_TO_TICKS(SIMULATION_PERIOD_MS));
-#else
+        /* Simulated bays never notify, so this just polls every SENSOR_RECHECK_MS. */
         TickType_t wait = pdMS_TO_TICKS(SENSOR_RECHECK_MS);
         ulTaskNotifyTake(pdTRUE, wait ? wait : 1);
         /* Bound work even if a noisy switch continuously triggers interrupts. */
         vTaskDelay(1);
-#endif
     }
 }

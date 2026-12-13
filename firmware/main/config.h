@@ -1,5 +1,4 @@
-#ifndef LABDOCK_CONFIG_H
-#define LABDOCK_CONFIG_H
+#pragma once
 
 #include "driver/gpio.h"
 
@@ -37,7 +36,6 @@
  * Timing Configuration
  * ========================================================= */
 
-#define SIMULATION_PERIOD_MS 2000U
 #define SENSOR_DEBOUNCE_MS 30U
 #define CONTROL_DEADLINE_MS 100U
 /* Test-only automatic sessions; disable for real student use. */
@@ -85,4 +83,3 @@
 #define SENSOR_RECHECK_MS 10U
 #define COMM_WAIT_MS 100U
 
-#endif /* LABDOCK_CONFIG_H */
