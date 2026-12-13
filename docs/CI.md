@@ -6,9 +6,9 @@ Pull requests and manual workflow dispatches run two workflows on Ubuntu 24.04. 
 
 | Check (GitHub job name) | Scope | Initial policy |
 | --- | --- | --- |
-| Firmware (simulated) | ESP-IDF build, all LEDs, simulated sensors, short/automatic test loans | Required |
-| Firmware (physical) | ESP-IDF build, all LEDs, real GPIO/ISR code, standard two-hour loans, no automatic registration | Required |
-| Native tests and coverage | GCC strict warnings, ASan/UBSan, loan manager assertions, gcovr reports | Required |
+| Firmware (simulated) | ESP-IDF build, all LEDs, simulated sensors, short test loans | Required |
+| Firmware (physical) | ESP-IDF build, all LEDs, real GPIO/ISR code, standard two-hour loans | Required |
+| Native tests and coverage | GCC strict warnings, ASan/UBSan, loan manager and protocol assertions, host codec test, gcovr reports | Required |
 | Cppcheck | Portable C and tests; advisory inspection of firmware without SDK headers | Required (portable analysis only) |
 | C formatting | clang-format 18, Allman braces | Advisory until baseline formatting is committed |
 
