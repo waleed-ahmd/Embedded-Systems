@@ -4,7 +4,8 @@ LabDock RT is an ESP32 equipment loan station built in C with ESP-IDF and
 FreeRTOS. It monitors three board bays and three cable bays. Physical
 occupancy and borrower loans are separate records. Stage 4 adds the laptop link:
 a Python host agent sends commands over USB serial and gets ACKs, loan events and
-status snapshots back.
+status snapshots back. Stage 5 adds the TA dashboard: a local web page backed by
+a SQLite loan database that keeps student names on the laptop.
 
 ## How it works
 
@@ -84,6 +85,62 @@ connected. A host that connects or reconnects gets a full snapshot within a seco
 
 The message table and byte layout are in [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
 
+## TA dashboard (Stage 5)
+
+The dashboard is what a TA uses at the desk. It runs on the laptop and talks to
+the station over the same USB serial link as the CLI agent.
+
+```sh
+pip install -r host/requirements.txt
+python3 host/app.py PORT --seed-demo      # PORT as for the agent
+```
+
+Then open <http://localhost:8000>. `--seed-demo` adds four fictional students. The
+loan database is `host/labdock.db` (change it with `--db`; it is ignored by Git).
+Only one program can open the serial port, so close the CLI agent and
+`idf.py monitor` first.
+
+**Using it**
+
+1. After the station starts, put all six items in the holder and press
+   **Reconcile** in the banner.
+2. Find or register the student, check their ID card, and press **Start checkout**.
+   The student lifts what they need; each item lifted becomes a loan under their name.
+   Press **Finish session**.
+3. For a return, select the student and press **Start return**. The student puts
+   items into any empty bay of the right type. Press **Finish session**.
+4. A **Check the holder** banner means something moved unexpectedly. It names the
+   bay. Put the holder right, then press **I've checked it: clear fault**. The
+   station refuses if items are still missing or extra; loans and due times are
+   never changed.
+5. **Settings** sets the loan length for new loans, and has simulator buttons for
+   simulated builds.
+
+**How it works**
+
+| Part | File | Role |
+| --- | --- | --- |
+| Web server | `host/app.py` | FastAPI app run by Uvicorn. Owns the serial port and the database. JSON commands in, live updates out over a WebSocket |
+| Page | `host/static/` | Plain HTML, CSS and JavaScript; no build step |
+| Records | `host/database.py` | SQLite: students, sessions, loans, event log |
+| Link | `host/serial_client.py` | Framing, ACK retries and reconnects (shared with `agent.py`) |
+| Codec | `host/protocol.py` | Message layouts (shared with `agent.py`) |
+
+- **The station is the source of truth.** A loan is recorded only when the
+  station reports it (a checkout EVENT), and closed only when the station reports
+  the return. A session is marked open only after an `OK` ACK. With no ACK the
+  dashboard says "result unknown" and settles it from the next STATUS.
+- **Disconnects.** The station keeps lending and timing while the laptop is away.
+  On reconnect, every STATUS is compared with the database: loans taken or
+  returned meanwhile are recovered and noted in the activity log.
+- **Station restarts.** Loans live only in the station's RAM. When the station
+  reboots (its uptime falls behind the laptop's clock, or it is no longer
+  reconciled), open loans from before become **Needs checking**, and the TA settles
+  each one by hand after checking the holder.
+- **Privacy.** The station only ever sees a borrower number the database hands
+  out (1001, 1002, ...), never a name or student number. The server listens on
+  127.0.0.1 only. Use fictional students for development and the demo.
+
 ## Hardware and configuration
 
 The target is the **original ESP32**. Settings live in
@@ -113,6 +170,10 @@ attention flag, pending return, fault or overdue item. Several colours may be ac
 | `SESSION_TIMEOUT_S` | `60` | Allow 60 seconds for each checkout or return session |
 | `SENSOR_DEBOUNCE_MS` | `30` | Require stable switch readings for 30 ms |
 | `STATUS_PERIOD_MS` | `1000` | Send a status snapshot at least this often |
+
+The loan length is only the boot default: the host can change it at any time
+(`SET_LOAN_DURATION`, the dashboard's Settings tab or `duration <s>` in the agent),
+for new loans only.
 
 For physical operation, set `SIMULATE_SENSORS` and `DEMO_SHORT_LOANS` to 0 and
 enable only the LEDs actually connected. Reconciliation and sessions are
@@ -208,8 +269,9 @@ bash scripts/test-native.sh
 ```
 
 That script writes test results and coverage data to `build_ci/native/`. It
-also runs the protocol tests (`tests/test_proto.c`) and the host codec test
-(`python3 host/test_codec.py`), which check the same encoded frame byte for byte.
+also runs the protocol tests (`tests/test_proto.c`), the host codec test
+(`python3 host/test_codec.py`), which checks the same encoded frame byte for byte,
+and the loan database test (`python3 host/test_database.py`).
 Tests cover startup reconciliation, six simultaneous loans, different-slot returns,
 borrower/type isolation, independent deadlines, pending-return retries across
 borrowers and bays, session expiry and invalid returns. Native controller tests
@@ -252,8 +314,14 @@ firmware/
     loan_manager.c/.h     Portable loan state machine
     messages.h            Queue messages and station snapshots
 host/
+  app.py                  TA dashboard server (FastAPI + Uvicorn)
+  static/                 Dashboard page: index.html, style.css, app.js
+  database.py             SQLite loan records
+  serial_client.py        Serial link: framing, ACK retries, reconnects
+  protocol.py             Message codec shared by the agent and the dashboard
   agent.py                Laptop command line client (pyserial)
   test_codec.py           Codec test, no pyserial needed
+  test_database.py        Loan database test, no hardware needed
 scripts/                  CI configuration and native test helpers
 tests/                    Native loan-manager, protocol and controller tests
 docs/                     CI and protocol documentation
@@ -263,11 +331,10 @@ docs/                     CI and protocol documentation
 
 ## Current limits and next steps
 
-Loan records are held in RAM and require reconciliation after restart. A fault
-with active loans cannot yet be cleared without a proper operator recovery flow.
-Student
-identification, a persistent loan database and dashboard (Stage 5), Wi-Fi and
-OTA updates are not implemented. Hardware behaviour and timing still need validation
+The station holds loans in RAM and requires reconciliation after restart; the
+dashboard's database keeps the history and flags loans lost in a restart for the
+TA to settle. The station cannot identify students: the TA checks ID at the desk.
+Wi-Fi and OTA updates are not implemented. Hardware behaviour and timing still need validation
 on the connected station; build results alone do not establish real-time deadlines.
 
 Keep this README aligned with changes to behaviour, wiring, configuration and
