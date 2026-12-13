@@ -1,0 +1,186 @@
+"""
+Serial link to the LabDock RT station, shared by the CLI (agent.py) and the dashboard (app.py).
+
+A reader thread splits incoming bytes into frames and calls back:
+    on_status(dict)            every STATUS (on each change and at least once a second)
+    on_event(dict)             every loan EVENT
+    on_link(state, detail)     "up", "down" (3 s of silence) or "reopening" (port lost)
+    on_log(text)               things worth telling the operator (retries, bad frames)
+
+Callbacks run on the reader thread: keep them short and hand work to your own thread
+or event loop. send() blocks the caller until the ACK arrives or the retries run out.
+Nothing here waits for the station before the program can carry on: with
+wait_for_port=True a missing board just means the link stays down and is retried.
+"""
+import queue
+import random
+import struct
+import threading
+import time
+
+from protocol import ACK, ACK_BUSY, EVENT, STATUS, frame_encode, frame_decode, parse_ack, \
+    parse_event, parse_status
+
+BAUD = 115200
+RETRIES = 3
+ACK_TIMEOUT_S = 0.5
+LINK_TIMEOUT_S = 3.0    # the device sends STATUS every second, so 3 s of silence means trouble
+REOPEN_DELAY_S = 1.0
+
+
+def _ignore(*_args):
+    pass
+
+
+class Link:
+    def __init__(self, port, corrupt=0.0, on_status=None, on_event=None, on_link=None,
+                 on_log=None, wait_for_port=False):
+        import serial                     # imported here so the codec is testable without it
+        self.serial = serial
+        self.port = port
+        self.corrupt = corrupt
+        self.on_status = on_status or _ignore
+        self.on_event = on_event or _ignore
+        self.on_link = on_link or _ignore
+        self.on_log = on_log or _ignore
+        self.seq = random.randint(1, 0xFFFF)  # a restarted host won't reuse the device's last seq
+        self.acks = queue.Queue()
+        self.send_lock = threading.Lock()     # one command in flight: ACKs are matched by seq
+        self.status = None                # latest parsed STATUS
+        self.status_time = 0.0            # host time it arrived
+        self.last_rx = 0.0
+        self.up = False
+        self.last_seq = None
+        self.running = True
+        self.stats = {"good": 0, "bad_crc": 0, "bad_cobs": 0, "acks": 0, "retries": 0,
+                      "timeouts": 0, "gaps": 0, "reconnects": 0}
+        self.ser = None
+        try:
+            self.ser = self._open()
+        except serial.SerialException:
+            if not wait_for_port:
+                raise
+        self.thread = threading.Thread(target=self.reader, name="labdock-serial", daemon=True)
+        self.thread.start()
+
+    def _open(self):
+        return self.serial.serial_for_url(self.port, BAUD, timeout=0.1)
+
+    def close(self):
+        self.running = False
+        if self.ser:
+            self.ser.close()
+
+    def _set_up(self, up, detail=""):
+        if self.up != up:
+            self.up = up
+            self.on_link("up" if up else "down", detail)
+
+    def reopen(self, err):
+        """The port dropped (cable pulled, board reset) or never opened: wait for it."""
+        if self.ser:
+            self.ser.close()
+            self.ser = None
+        self.up = False
+        self.last_seq = None
+        self.on_link("reopening", f"{err}; trying again every {REOPEN_DELAY_S:.0f} s")
+        while self.running:
+            time.sleep(REOPEN_DELAY_S)
+            try:
+                self.ser = self._open()
+            except self.serial.SerialException:
+                continue
+            self.stats["reconnects"] += 1
+            self.last_rx = time.time()    # give the station LINK_TIMEOUT_S to speak
+            self.on_log("port open again")
+            return
+
+    def reader(self):
+        buf = bytearray()
+        while self.running:
+            if self.ser is None:
+                self.reopen(f"cannot open {self.port}")
+                buf.clear()
+                continue
+            try:
+                data = self.ser.read(256)
+            except (self.serial.SerialException, OSError, TypeError) as err:
+                # TypeError/OSError: pyserial can raise these when the port vanishes mid-read
+                if not self.running:
+                    return
+                self.reopen(err)
+                buf.clear()               # half a frame from before the drop is useless
+                continue
+            if self.up and time.time() - self.last_rx > LINK_TIMEOUT_S:
+                self._set_up(False, f"nothing heard for {LINK_TIMEOUT_S:.0f} s")
+            for b in data:
+                if b != 0:
+                    buf.append(b)
+                    continue
+                body, buf = bytes(buf), bytearray()
+                if body:
+                    self.on_frame(body)
+
+    def on_frame(self, body):
+        try:
+            _version, mtype, seq, payload = frame_decode(body)
+        except ValueError as err:
+            self.stats[str(err)] += 1     # the device's boot log lands here too
+            return
+        self.stats["good"] += 1
+        self.last_rx = time.time()
+        self._set_up(True)
+        if self.last_seq is not None and seq != (self.last_seq + 1) & 0xFFFF:
+            self.stats["gaps"] += 1       # lost frames, or the device restarted
+        self.last_seq = seq
+        try:
+            if mtype == ACK:
+                self.stats["acks"] += 1
+                self.acks.put(parse_ack(payload))
+            elif mtype == STATUS:
+                self.status = parse_status(payload)
+                self.status_time = time.time()
+                self.on_status(self.status)
+            elif mtype == EVENT:
+                self.on_event(parse_event(payload))
+        except (ValueError, struct.error):
+            self.on_log(f"malformed message type {mtype}")
+
+    def write(self, frame):
+        out = bytearray(frame)
+        if random.random() < self.corrupt:    # simulate a noisy link
+            i = random.randrange(len(out) - 1)
+            out[i] ^= 1 << random.randrange(8)
+        try:
+            if self.ser:
+                self.ser.write(out)
+        except (self.serial.SerialException, OSError):
+            pass                          # the reader thread is already reopening the port
+
+    def send(self, mtype, payload=b""):
+        """Send a command and wait for its ACK. Returns the ACK status, or None.
+        Retries reuse the same seq, so the device can spot the repeat and not act twice."""
+        with self.send_lock:
+            seq, self.seq = self.seq, (self.seq + 1) & 0xFFFF
+            frame = frame_encode(mtype, seq, payload)
+            while not self.acks.empty():      # stale ACKs from a timed-out command
+                self.acks.get_nowait()
+            for attempt in range(1, RETRIES + 1):
+                if attempt > 1:
+                    self.stats["retries"] += 1
+                    self.on_log(f"no ACK for seq {seq}, sending it again ({attempt}/{RETRIES})")
+                self.write(frame)
+                deadline = time.time() + ACK_TIMEOUT_S
+                while time.time() < deadline:
+                    try:
+                        acked, status = self.acks.get(timeout=max(0.0, deadline - time.time()))
+                    except queue.Empty:
+                        break
+                    if acked == seq and status == ACK_BUSY:
+                        time.sleep(0.1)      # device queue full: not acted on, so try again
+                        break
+                    if acked == seq:
+                        return status
+                    # an ACK for an older seq: a late duplicate, ignore it
+            self.stats["timeouts"] += 1
+            return None

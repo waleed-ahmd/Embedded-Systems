@@ -1,8 +1,9 @@
 """Check the Python codec against the C implementation (firmware/main/proto.c).
    python3 host/test_codec.py   (no hardware or pyserial needed)"""
 import random, struct
-from agent import (crc16_ccitt, cobs_encode, cobs_decode, frame_encode, frame_decode,
-                   parse_status, parse_event, parse_bay, event_text, START_CHECKOUT)
+from protocol import (crc16_ccitt, cobs_encode, cobs_decode, frame_encode, frame_decode,
+                      parse_status, parse_event, parse_bay, START_CHECKOUT)
+from agent import event_text
 
 assert crc16_ccitt(b"123456789") == 0x29B1
 assert cobs_encode(bytes([0x11, 0x22, 0x00, 0x33])) == bytes([0x03, 0x11, 0x22, 0x02, 0x33])
