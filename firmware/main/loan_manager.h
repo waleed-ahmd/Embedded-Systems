@@ -4,6 +4,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/* Limits for a loan length set by the host (SET_LOAN_DURATION). */
+#define LOAN_DURATION_MIN_S 1U
+#define LOAN_DURATION_MAX_S 86400U
+
 typedef enum
 {
     ITEM_B01,
@@ -69,6 +73,8 @@ typedef struct
     unsigned return_retries[EQUIPMENT_NONE];
     uint32_t next_loan_id;
     uint32_t last_session_id;
+    /* Length of new loans; the host can change it. Existing deadlines keep theirs. */
+    uint32_t loan_duration_s;
     bool fault;
     bool reconciled;
 } loan_station_t;
@@ -85,7 +91,8 @@ typedef enum
     EVENT_SESSION_STARTED,
     EVENT_SESSION_FINISHED,
     EVENT_SESSION_EXPIRED,
-    EVENT_RETURN_PENDING
+    EVENT_RETURN_PENDING,
+    EVENT_FAULT_CLEARED
 } loan_event_type_t;
 
 typedef struct
@@ -114,6 +121,10 @@ unsigned station_present(const loan_station_t *s, equipment_type_t type);
 unsigned station_available(const loan_station_t *s, equipment_type_t type);
 void station_fault(loan_station_t *s);
 loan_result_t station_reconcile(loan_station_t *s, int64_t now, loan_event_t *event);
+/* Operator has checked the holder: clear the fault only if every item is either in a
+ * bay or out on an active loan. Loans and deadlines are never changed. */
+loan_result_t station_clear_fault(loan_station_t *s, int64_t now, loan_event_t *event);
+loan_result_t station_set_loan_duration(loan_station_t *s, uint32_t seconds);
 loan_result_t session_start(loan_station_t *s, session_mode_t mode, uint32_t id, uint32_t borrower,
                             uint32_t seconds, int64_t now, loan_event_t *event);
 loan_result_t session_finish(loan_station_t *s, uint32_t id, int64_t now, loan_event_t *event);

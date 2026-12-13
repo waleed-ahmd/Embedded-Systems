@@ -26,6 +26,7 @@ VERSION = 1
 STATUS, EVENT, ACK = 0x01, 0x02, 0x03
 GET_STATUS, RECONCILE, START_CHECKOUT = 0x04, 0x05, 0x06
 START_RETURN, FINISH_SESSION, SIM_BAY = 0x07, 0x08, 0x09
+SET_LOAN_DURATION, CLEAR_FAULT = 0x0A, 0x0B
 
 ACK_OK, ACK_BUSY = 0, 4
 ACK_TEXT = {0: "OK", 1: "bad version", 2: "bad type", 3: "bad value", 4: "busy",
@@ -36,7 +37,8 @@ EQUIPMENT = {0: "board", 1: "cable"}
 MODES = ["idle", "checkout", "return"]
 EVENTS = {1: "checkout", 2: "return", 3: "overdue", 4: "unexpected_removal",
           5: "unexpected_return", 6: "reconciled", 7: "session_started",
-          8: "session_finished", 9: "session_expired", 10: "return_pending"}
+          8: "session_finished", 9: "session_expired", 10: "return_pending",
+          11: "fault_cleared"}
 
 RETRIES = 3
 ACK_TIMEOUT_S = 0.5
@@ -102,25 +104,26 @@ def frame_decode(body: bytes):
 
 
 def parse_status(payload: bytes) -> dict:
-    """STATUS payload: 28 fixed bytes, then 14 bytes per active loan."""
-    if len(payload) < 28:
+    """STATUS payload: 32 fixed bytes, then 14 bytes per active loan."""
+    if len(payload) < 32:
         raise ValueError("short STATUS")
     (t_ms, present, attention, pending, flags, boards_free, cables_free, mode,
-     session_id, borrower, left_s, last_session_id, lost_events, n) = struct.unpack(
-        "<IBBBBBBBIIHIHB", payload[:28])
-    if len(payload) != 28 + 14 * n:
+     session_id, borrower, left_s, last_session_id, lost_events, loan_duration_s,
+     n) = struct.unpack("<IBBBBBBBIIHIHIB", payload[:32])
+    if len(payload) != 32 + 14 * n:
         raise ValueError("STATUS length does not match loan count")
     loans = []
     for i in range(n):
         loan_id, loan_borrower, kind, overdue, loan_left_s = struct.unpack_from(
-            "<IIBBI", payload, 28 + 14 * i)
+            "<IIBBI", payload, 32 + 14 * i)
         loans.append({"loan_id": loan_id, "borrower": loan_borrower, "type": kind,
                       "overdue": overdue, "left_s": loan_left_s})
     return {"t_ms": t_ms, "present": present, "attention": attention, "pending": pending,
             "sensors_ready": bool(flags & 1), "reconciled": bool(flags & 2),
             "fault": bool(flags & 4), "boards_free": boards_free, "cables_free": cables_free,
             "mode": mode, "session_id": session_id, "borrower": borrower, "left_s": left_s,
-            "last_session_id": last_session_id, "lost_events": lost_events, "loans": loans}
+            "last_session_id": last_session_id, "lost_events": lost_events,
+            "loan_duration_s": loan_duration_s, "loans": loans}
 
 
 def parse_event(payload: bytes) -> dict:

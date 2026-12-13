@@ -27,19 +27,19 @@ for i in range(len(c_frame) - 1):
             pass
 
 # STATUS: B01 out on loan to 101, C01 overdue, checkout session 3 open
-status = struct.pack("<IBBBBBBBIIHIHB", 123456, 0b110110, 0b000001, 0b000010, 0b011,
-                     2, 1, 1, 3, 101, 42, 3, 5, 2)
+status = struct.pack("<IBBBBBBBIIHIHIB", 123456, 0b110110, 0b000001, 0b000010, 0b011,
+                     2, 1, 1, 3, 101, 42, 3, 5, 7200, 2)
 status += struct.pack("<IIBBI", 1, 101, 0, 0, 2) + struct.pack("<IIBBI", 2, 102, 1, 1, 0)
-assert len(status) == 28 + 2 * 14
+assert len(status) == 32 + 2 * 14
 s = parse_status(status)
 assert s["t_ms"] == 123456 and s["present"] == 0b110110 and s["attention"] == 1
 assert s["pending"] == 2 and s["sensors_ready"] and s["reconciled"] and not s["fault"]
 assert (s["boards_free"], s["cables_free"], s["mode"]) == (2, 1, 1)
 assert (s["session_id"], s["borrower"], s["left_s"]) == (3, 101, 42)
-assert (s["last_session_id"], s["lost_events"]) == (3, 5)
+assert (s["last_session_id"], s["lost_events"], s["loan_duration_s"]) == (3, 5, 7200)
 assert s["loans"] == [{"loan_id": 1, "borrower": 101, "type": 0, "overdue": 0, "left_s": 2},
                       {"loan_id": 2, "borrower": 102, "type": 1, "overdue": 1, "left_s": 0}]
-for bad in (status[:-1], status[:27], status + b"\x00"):
+for bad in (status[:-1], status[:31], status + b"\x00"):
     try:
         parse_status(bad)
         assert False, "wrong STATUS length accepted"

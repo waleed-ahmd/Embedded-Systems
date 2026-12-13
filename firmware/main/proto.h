@@ -16,12 +16,12 @@
 
 #define PROTO_VERSION 1
 #define MSG_HEADER_LEN 4
-#define MSG_MAX_PAYLOAD 128 /* STATUS needs 28 + 14 * 6 = 112 */
+#define MSG_MAX_PAYLOAD 128 /* STATUS needs 32 + 14 * 6 = 116 */
 #define MSG_MAX_LEN (MSG_HEADER_LEN + MSG_MAX_PAYLOAD)
 #define FRAME_MAX_RAW (MSG_MAX_LEN + 2)                          /* + CRC */
 #define FRAME_MAX_WIRE (FRAME_MAX_RAW + FRAME_MAX_RAW / 254 + 2) /* COBS overhead + 0x00 */
 
-#define STATUS_FIXED_LEN 28 /* STATUS bytes before the loan list */
+#define STATUS_FIXED_LEN 32 /* STATUS bytes before the loan list */
 #define STATUS_LOAN_LEN 14  /* bytes per active loan */
 #define EVENT_LEN 20
 #define NO_BAY 0xFF /* EVENT bay field for events without a bay */
@@ -43,6 +43,8 @@ enum
     MSG_START_RETURN = 0x07,   /* host -> device: u32 session_id, u32 borrower */
     MSG_FINISH_SESSION = 0x08, /* host -> device: u32 session_id               */
     MSG_SIM_BAY = 0x09,        /* host -> device: u8 bay, u8 present           */
+    MSG_SET_LOAN_DURATION = 0x0A, /* host -> device: u32 seconds for new loans */
+    MSG_CLEAR_FAULT = 0x0B,       /* host -> device: no payload; holder checked */
 };
 
 /* ACK status */
@@ -74,6 +76,7 @@ typedef struct
     uint16_t seq;
     uint32_t session_id;
     uint32_t borrower_id;
+    uint32_t duration_s;
     uint8_t bay;
     bool present;
 } proto_cmd_t;

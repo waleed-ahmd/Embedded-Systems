@@ -102,6 +102,70 @@ loan_result_t station_reconcile(loan_station_t *s, int64_t now, loan_event_t *ev
     return RESULT_OK;
 }
 
+/* Counts one equipment type: items sitting in a bay plus items out on a loan. A pending
+ * return is in a bay but its loan is still open, so it is counted once, as the loan. */
+static unsigned accounted_for(const loan_station_t *s, equipment_type_t type)
+{
+    unsigned n = 0;
+    for (int i = 0; i < ITEM_COUNT; ++i)
+    {
+        const equipment_slot_t *slot = &s->slots[i];
+        if (equipment_type((item_id_t)i) == type && slot->present && !slot->return_pending)
+        {
+            ++n;
+        }
+        if (s->loans[i].active && s->loans[i].type == type)
+        {
+            ++n;
+        }
+    }
+    return n;
+}
+
+loan_result_t station_clear_fault(loan_station_t *s, int64_t now, loan_event_t *event)
+{
+    *event = (loan_event_t){0};
+    if (!s->reconciled)
+    {
+        return RESULT_NOT_READY; /* nothing to compare against yet: reconcile instead */
+    }
+    if (!s->fault)
+    {
+        return RESULT_OK; /* already clear; a repeated request changes nothing */
+    }
+    for (int i = 0; i < ITEM_COUNT; ++i)
+    {
+        if (!s->slots[i].known)
+        {
+            return RESULT_NOT_READY;
+        }
+    }
+    /* Each type has ITEM_COUNT / 2 items. If one is missing (taken without a loan) or
+     * extra (returned without a session), the holder must be put right first. */
+    if (accounted_for(s, EQUIPMENT_BOARD) != ITEM_COUNT / 2 ||
+        accounted_for(s, EQUIPMENT_CABLE) != ITEM_COUNT / 2)
+    {
+        return RESULT_NOT_READY;
+    }
+    for (int i = 0; i < ITEM_COUNT; ++i)
+    {
+        s->slots[i].attention_required = false;
+    }
+    s->fault = false;
+    *event = event_for(EVENT_FAULT_CLEARED, ITEM_COUNT, 0, 0, now);
+    return RESULT_OK;
+}
+
+loan_result_t station_set_loan_duration(loan_station_t *s, uint32_t seconds)
+{
+    if (seconds < LOAN_DURATION_MIN_S || seconds > LOAN_DURATION_MAX_S)
+    {
+        return RESULT_INVALID;
+    }
+    s->loan_duration_s = seconds;
+    return RESULT_OK;
+}
+
 loan_result_t session_start(loan_station_t *s, session_mode_t mode, uint32_t id, uint32_t borrower,
                             uint32_t seconds, int64_t now, loan_event_t *event)
 {
@@ -200,7 +264,7 @@ loan_event_t station_presence(loan_station_t *s, item_id_t id, bool present, int
         return (loan_event_t){0};
     }
     if (!present && valid && session.mode == SESSION_CHECKOUT && duration_s &&
-        duration_s <= 86400U && s->next_loan_id < UINT32_MAX)
+        duration_s <= LOAN_DURATION_MAX_S && s->next_loan_id < UINT32_MAX)
     {
         for (int i = 0; i < ITEM_COUNT; ++i)
         {

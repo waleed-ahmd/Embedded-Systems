@@ -58,6 +58,10 @@ static command_type_t command_type(uint8_t msg_type)
         return COMMAND_START_RETURN;
     case MSG_FINISH_SESSION:
         return COMMAND_FINISH_SESSION;
+    case MSG_SET_LOAN_DURATION:
+        return COMMAND_SET_LOAN_DURATION;
+    case MSG_CLEAR_FAULT:
+        return COMMAND_CLEAR_FAULT;
     case MSG_GET_STATUS: /* the controller ACKs it and publishes a fresh STATUS */
     default:
         return COMMAND_GET_STATUS;
@@ -104,6 +108,7 @@ static void handle(const station_queues_t *q, const msg_t *m)
         .command_id = cmd.seq,
         .session_id = cmd.session_id,
         .borrower_id = cmd.borrower_id,
+        .duration_s = cmd.duration_s,
     };
     if (xQueueSend(q->command_queue, &sc, 0) != pdTRUE)
     {

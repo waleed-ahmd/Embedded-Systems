@@ -234,6 +234,7 @@ void msg_status(msg_t *m, uint16_t seq, const loan_station_t *s, int64_t now_us,
     put_u16(&p[19], (uint16_t)seconds_left(s->session.expires_us, now_us));
     put_u32(&p[21], s->last_session_id);
     put_u16(&p[25], lost_events > 0xFFFF ? 0xFFFF : (uint16_t)lost_events);
+    put_u32(&p[27], s->loan_duration_s);
 
     uint8_t count = 0;
     for (int i = 0; i < ITEM_COUNT; i++)
@@ -251,7 +252,7 @@ void msg_status(msg_t *m, uint16_t seq, const loan_station_t *s, int64_t now_us,
         put_u32(&l[10], seconds_left(loan->deadline_us, now_us));
         count++;
     }
-    p[27] = count;
+    p[31] = count;
     m->payload_len = (uint8_t)(STATUS_FIXED_LEN + count * STATUS_LOAN_LEN);
 }
 
@@ -285,7 +286,17 @@ uint8_t proto_parse_command(const msg_t *m, proto_cmd_t *cmd)
     {
     case MSG_GET_STATUS:
     case MSG_RECONCILE:
+    case MSG_CLEAR_FAULT:
         return m->payload_len == 0 ? ACK_OK : ACK_BAD_VALUE;
+    case MSG_SET_LOAN_DURATION:
+        if (m->payload_len != 4)
+        {
+            return ACK_BAD_VALUE;
+        }
+        cmd->duration_s = get_u32(&p[0]);
+        return (cmd->duration_s >= LOAN_DURATION_MIN_S && cmd->duration_s <= LOAN_DURATION_MAX_S)
+                   ? ACK_OK
+                   : ACK_BAD_VALUE;
     case MSG_START_CHECKOUT:
     case MSG_START_RETURN:
         if (m->payload_len != 8)

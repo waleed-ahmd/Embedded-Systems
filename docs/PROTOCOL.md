@@ -38,10 +38,24 @@ Bays are numbered 0–5: B01, B02, B03, C01, C02, C03.
 | 0x07 | START_RETURN | host → station | u32 session_id, u32 borrower_id | yes |
 | 0x08 | FINISH_SESSION | host → station | u32 session_id | yes |
 | 0x09 | SIM_BAY | host → station | u8 bay, u8 present (0/1) | yes, simulated builds only |
+| 0x0A | SET_LOAN_DURATION | host → station | u32 seconds (1–86400) | yes |
+| 0x0B | CLEAR_FAULT | host → station | none | yes |
 
 The payload length must be exact, and IDs must be non-zero. Anything else gets
 `ACK_BAD_VALUE` and is not acted on. Session IDs must go up within a boot. The host
 takes `last_session_id` from the latest STATUS and adds one.
+
+`SET_LOAN_DURATION` changes the length of loans created from then on. Loans that
+are already out keep their deadline. The value starts at the firmware default
+(`DEFAULT_LOAN_DURATION_S`) after every boot and is reported in STATUS.
+
+`CLEAR_FAULT` is sent after the operator has physically checked the holder. The
+station clears the fault and the attention flags only if every item is accounted
+for: for each type, items in a bay plus items on an active loan must equal 3 (a
+pending return counts once, as its loan). If not, it answers `NOT_READY` and the
+operator must put the holder right first (put a taken item back, or take out an
+item that was pushed in without a return session). Active loans, deadlines and
+pending returns are never changed. A station with no fault answers `OK`.
 
 ### ACK status
 
@@ -52,11 +66,11 @@ takes `last_session_id` from the latest STATUS and adds one.
 | 2 | BAD_TYPE | unknown command, or SIM_BAY on a physical build |
 | 3 | BAD_VALUE | wrong length or out-of-range field (or an old session ID) |
 | 4 | BUSY | command queue full; the host waits briefly and retries |
-| 5 | NOT_READY | not reconciled, station fault, or a session is already open |
+| 5 | NOT_READY | not reconciled, station fault, a session is already open, or CLEAR_FAULT with items unaccounted for |
 | 6 | NOT_AVAILABLE | nothing left to borrow |
 | 7 | MISMATCH | wrong session ID, or a return for a borrower with no loans |
 
-### STATUS (28 bytes + 14 per active loan)
+### STATUS (32 bytes + 14 per active loan)
 
 | Offset | Field | Notes |
 |---|---|---|
@@ -73,14 +87,15 @@ takes `last_session_id` from the latest STATUS and adds one.
 | 19 | u16 session_left_s | seconds before the session expires |
 | 21 | u32 last_session_id | highest session ID used this boot |
 | 25 | u16 lost_events | dropped events or sensor gaps (stops at 65535) |
-| 27 | u8 loan_count | n |
-| 28 | n × loan | u32 loan_id, u32 borrower_id, u8 type (0 board, 1 cable), u8 overdue, u32 left_s |
+| 27 | u32 loan_duration_s | length given to new loans |
+| 31 | u8 loan_count | n |
+| 32 | n × loan | u32 loan_id, u32 borrower_id, u8 type (0 board, 1 cable), u8 overdue, u32 left_s |
 
 ### EVENT (20 bytes)
 
 | Offset | Field | Notes |
 |---|---|---|
-| 0 | u8 event | 1 checkout, 2 return, 3 overdue, 4 unexpected removal, 5 unexpected return, 6 reconciled, 7 session started, 8 session finished, 9 session expired, 10 return pending |
+| 0 | u8 event | 1 checkout, 2 return, 3 overdue, 4 unexpected removal, 5 unexpected return, 6 reconciled, 7 session started, 8 session finished, 9 session expired, 10 return pending, 11 fault cleared |
 | 1 | u8 bay | 0–5, or 0xFF for events without a bay |
 | 2 | u8 equipment | 0 board, 1 cable, 2 none |
 | 3 | u8 late | 1 if the loan was overdue when it ended |

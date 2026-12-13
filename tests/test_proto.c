@@ -166,6 +166,25 @@ static void parse_commands(void)
     assert(proto_parse_command(&m, &cmd) == ACK_OK);
     m.type = MSG_RECONCILE;
     assert(proto_parse_command(&m, &cmd) == ACK_OK);
+    m.type = MSG_CLEAR_FAULT;
+    assert(proto_parse_command(&m, &cmd) == ACK_OK && cmd.type == MSG_CLEAR_FAULT);
+    m.payload_len = 1;
+    assert(proto_parse_command(&m, &cmd) == ACK_BAD_VALUE);
+
+    m.type = MSG_SET_LOAN_DURATION;
+    m.payload_len = 4;
+    put_u32(m.payload, 30);
+    assert(proto_parse_command(&m, &cmd) == ACK_OK && cmd.duration_s == 30);
+    put_u32(m.payload, LOAN_DURATION_MAX_S);
+    assert(proto_parse_command(&m, &cmd) == ACK_OK && cmd.duration_s == LOAN_DURATION_MAX_S);
+    put_u32(m.payload, 0);
+    assert(proto_parse_command(&m, &cmd) == ACK_BAD_VALUE);
+    put_u32(m.payload, LOAN_DURATION_MAX_S + 1);
+    assert(proto_parse_command(&m, &cmd) == ACK_BAD_VALUE);
+    put_u32(m.payload, 30);
+    m.payload_len = 2;
+    assert(proto_parse_command(&m, &cmd) == ACK_BAD_VALUE);
+    m.payload_len = 0;
 
     m.type = MSG_SIM_BAY;
     m.payload_len = 2;
@@ -227,7 +246,7 @@ static void parse_commands(void)
 static void status_and_event(void)
 {
     /* all six present, borrower 101 takes B01 in session 1 */
-    loan_station_t s = {0};
+    loan_station_t s = {.loan_duration_s = 7200};
     loan_event_t started, e;
     for (int i = 0; i < ITEM_COUNT; i++)
     {
@@ -253,10 +272,11 @@ static void status_and_event(void)
     assert(get_u16(&p[19]) == 58); /* opened at 1 s for 60 s, now 3 s */
     assert(get_u32(&p[21]) == 1);
     assert(get_u16(&p[25]) == 0xFFFF); /* lost_events saturates */
-    assert(p[27] == 1);
-    assert(get_u32(&p[28]) == 1 && get_u32(&p[32]) == 101);
-    assert(p[36] == EQUIPMENT_BOARD && p[37] == 0);
-    assert(get_u32(&p[38]) == 7199);
+    assert(get_u32(&p[27]) == 7200); /* loan length for new loans */
+    assert(p[31] == 1);
+    assert(get_u32(&p[32]) == 1 && get_u32(&p[36]) == 101);
+    assert(p[40] == EQUIPMENT_BOARD && p[41] == 0);
+    assert(get_u32(&p[42]) == 7199);
 
     msg_event(&m, 6, &taken);
     assert(m.type == MSG_EVENT && m.seq == 6 && m.payload_len == EVENT_LEN);
@@ -282,6 +302,6 @@ int main(void)
     parse_commands();
     status_and_event();
     puts("PASS: CRC, COBS, shared test vector, resync, bit flips, too long, command parsing, "
-         "STATUS/EVENT layout");
+         "STATUS/EVENT layout, loan duration and clear fault");
     return 0;
 }

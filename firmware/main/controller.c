@@ -47,6 +47,7 @@ void controller_task(void *pvParameters)
 {
     const station_queues_t *q = pvParameters;
     station_status_t s = {0};
+    s.station.loan_duration_s = DEFAULT_LOAN_DURATION_S; /* until the host sets another */
     sensor_event_t reading;
     station_command_t cmd;
     publish(q, &s);
@@ -80,7 +81,7 @@ void controller_task(void *pvParameters)
                     }
                     emit(q, &s,
                          station_presence(&s.station, (item_id_t)i, reading.presence.present[i],
-                                          reading.timestamp_us, DEFAULT_LOAN_DURATION_S));
+                                          reading.timestamp_us, s.station.loan_duration_s));
                 }
             }
             s.sensor_sequence = reading.sequence;
@@ -139,6 +140,14 @@ void controller_task(void *pvParameters)
             else if (cmd.type == COMMAND_FINISH_SESSION)
             {
                 result = session_finish(&s.station, cmd.session_id, now, &e);
+            }
+            else if (cmd.type == COMMAND_SET_LOAN_DURATION)
+            {
+                result = station_set_loan_duration(&s.station, cmd.duration_s);
+            }
+            else if (cmd.type == COMMAND_CLEAR_FAULT)
+            {
+                result = station_clear_fault(&s.station, now, &e);
             }
             emit(q, &s, e);
             command_ack_t ack = {cmd.command_id, result};

@@ -19,7 +19,9 @@ typedef enum
     COMMAND_START_CHECKOUT,
     COMMAND_START_RETURN,
     COMMAND_FINISH_SESSION,
-    COMMAND_RECONCILE
+    COMMAND_RECONCILE,
+    COMMAND_SET_LOAN_DURATION,
+    COMMAND_CLEAR_FAULT
 } command_type_t;
 
 typedef struct
@@ -29,6 +31,7 @@ typedef struct
     uint32_t command_id;
     uint32_t session_id;
     uint32_t borrower_id;
+    uint32_t duration_s; /* COMMAND_SET_LOAN_DURATION only */
 } station_command_t;
 
 typedef struct
