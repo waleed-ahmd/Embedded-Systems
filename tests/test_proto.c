@@ -1,4 +1,4 @@
-/* Host tests for the serial protocol (proto.c), same style as the L15 lab test. */
+/* Host tests for the serial protocol (proto.c). */
 #include "proto.h"
 #include <assert.h>
 #include <stdio.h>

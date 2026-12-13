@@ -1,6 +1,6 @@
 /*
- * Protocol framing and message packing. crc16_ccitt, COBS, frame_encode and frame_rx_byte
- * are copied from the L15 lab; the STATUS, EVENT and command parsing are ours.
+ * Protocol framing and message packing: CRC, COBS, whole frames, then the
+ * STATUS, EVENT and command messages for this station.
  * Every field is written byte by byte, little-endian: never a raw struct.
  */
 #include "proto.h"

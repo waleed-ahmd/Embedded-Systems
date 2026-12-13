@@ -1,5 +1,5 @@
 /*
- * Laptop <-> station protocol over USB serial: framing, CRC and message packing (from L15).
+ * Laptop <-> station protocol over USB serial: framing, CRC and message packing.
  *
  * Frame on the wire:   COBS( message bytes + CRC-16 ) followed by 0x00
  * Message bytes:       version(1) type(1) seq(2, LE) payload(0..MSG_MAX_PAYLOAD)
@@ -16,7 +16,7 @@
 
 #define PROTO_VERSION 1
 #define MSG_HEADER_LEN 4
-#define MSG_MAX_PAYLOAD 128 /* lab used 32; STATUS needs 28 + 14 * 6 = 112 */
+#define MSG_MAX_PAYLOAD 128 /* STATUS needs 28 + 14 * 6 = 112 */
 #define MSG_MAX_LEN (MSG_HEADER_LEN + MSG_MAX_PAYLOAD)
 #define FRAME_MAX_RAW (MSG_MAX_LEN + 2)                          /* + CRC */
 #define FRAME_MAX_WIRE (FRAME_MAX_RAW + FRAME_MAX_RAW / 254 + 2) /* COBS overhead + 0x00 */

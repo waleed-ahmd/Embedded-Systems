@@ -12,7 +12,7 @@ static const char *TAG = "HARDWARE";
 
 #if SIMULATE_SENSORS
 /* Bit i = bay i present, all six at boot. Written by the communication task (SIM_BAY)
- * and read by the sensor task, so atomic (L7). */
+ * and read by the sensor task, so atomic. */
 static atomic_uint sim_mask = (1u << ITEM_COUNT) - 1u;
 #endif
 
