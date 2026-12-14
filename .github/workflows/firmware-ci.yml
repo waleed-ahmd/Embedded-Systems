@@ -1,0 +1,48 @@
+name: Firmware CI
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Firmware (${{ matrix.mode }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: simulated
+            simulate: 1
+          - mode: physical
+            simulate: 0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Configure CI-only hardware mode
+        env:
+          SIMULATE: ${{ matrix.simulate }}
+        run: |
+          # Change only this disposable checkout, not the repository.
+          python3 scripts/configure_ci.py "$SIMULATE"
+      - name: Build and collect resource reports
+        run: |
+          docker run --rm -v "$PWD:/project" -w /project/firmware \
+            -e IDF_GIT_SAFE_DIR=/project espressif/idf:v6.1 \
+            bash -c 'set -eo pipefail; idf.py --version; idf.py build; idf.py size | tee build/size.txt; idf.py size-components | tee build/size-components.txt; idf.py size-files | tee build/size-files.txt'
+      - name: Upload firmware and resource reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.mode }}
+          path: |
+            firmware/build/**/*.bin
+            firmware/build/*.elf
+            firmware/build/*.map
+            firmware/build/flash_args
+            firmware/build/flasher_args.json
+            firmware/build/size*.txt
+            firmware/sdkconfig
+          if-no-files-found: error
+          retention-days: 14
