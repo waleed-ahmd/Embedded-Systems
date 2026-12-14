@@ -8,7 +8,16 @@
 
 static void emit(const station_queues_t *q, station_status_t *s, loan_event_t e)
 {
-    if (e.type != EVENT_NONE && xQueueSend(q->event_queue, &e, 0) != pdTRUE)
+    if (e.type == EVENT_NONE)
+    {
+        return;
+    }
+    e.number = s->event_number + 1U;
+    if (xQueueSend(q->event_queue, &e, 0) == pdTRUE)
+    {
+        s->event_number = e.number; /* only queued events are numbered: no holes */
+    }
+    else
     {
         ++s->lost_events;
         station_fault(&s->station);
@@ -57,6 +66,7 @@ void controller_task(void *pvParameters)
     for (;;)
     {
         ESP_ERROR_CHECK(esp_task_wdt_reset());
+        diag_hang_point(DIAG_TASK_CONTROLLER);
         bool dirty = false;
         uint32_t edge_us = 0;
         TickType_t wait = pdMS_TO_TICKS(CONTROL_WAIT_MS);

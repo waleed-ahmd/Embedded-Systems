@@ -18,6 +18,8 @@ GET_STATUS, RECONCILE, START_CHECKOUT = 0x04, 0x05, 0x06
 START_RETURN, FINISH_SESSION, SIM_BAY = 0x07, 0x08, 0x09
 SET_LOAN_DURATION, CLEAR_FAULT = 0x0A, 0x0B
 GET_DIAG, SET_LOAD, DIAG = 0x0C, 0x0D, 0x0E
+GET_EVENTS, TEST_HANG = 0x0F, 0x10
+EVENT_REPLAY_BATCH = 16             # most events one GET_EVENTS returns (proto.h)
 
 # ACK status
 ACK_OK, ACK_BAD_VERSION, ACK_BAD_TYPE, ACK_BAD_VALUE = 0, 1, 2, 3
@@ -36,7 +38,7 @@ EVENTS = {1: "checkout", 2: "return", 3: "overdue", 4: "unexpected_removal",
 NO_BAY = 0xFF
 
 LOAN_DURATION_MIN_S, LOAN_DURATION_MAX_S = 1, 86400
-STATUS_FIXED_LEN, STATUS_LOAN_LEN, EVENT_LEN = 32, 14, 20
+STATUS_FIXED_LEN, STATUS_LOAN_LEN, EVENT_LEN = 45, 14, 28
 
 
 # ---- framing ----
@@ -99,12 +101,13 @@ def frame_decode(body: bytes):
 # ---- station -> host messages ----
 
 def parse_status(payload: bytes) -> dict:
-    """STATUS payload: 32 fixed bytes, then 14 bytes per active loan."""
+    """STATUS payload: 45 fixed bytes, then 14 bytes per active loan."""
     if len(payload) < STATUS_FIXED_LEN:
         raise ValueError("short STATUS")
     (t_ms, present, attention, pending, flags, boards_free, cables_free, mode,
      session_id, borrower, left_s, last_session_id, lost_events, loan_duration_s,
-     n) = struct.unpack("<IBBBBBBBIIHIHIB", payload[:STATUS_FIXED_LEN])
+     boot_id, first_event, newest_event, reason,
+     n) = struct.unpack("<IBBBBBBBIIHIHIIIIBB", payload[:STATUS_FIXED_LEN])
     if len(payload) != STATUS_FIXED_LEN + STATUS_LOAN_LEN * n:
         raise ValueError("STATUS length does not match loan count")
     loans = []
@@ -118,16 +121,19 @@ def parse_status(payload: bytes) -> dict:
             "fault": bool(flags & 4), "boards_free": boards_free, "cables_free": cables_free,
             "mode": mode, "session_id": session_id, "borrower": borrower, "left_s": left_s,
             "last_session_id": last_session_id, "lost_events": lost_events,
-            "loan_duration_s": loan_duration_s, "loans": loans}
+            "loan_duration_s": loan_duration_s, "boot_id": boot_id, "first_event": first_event,
+            "newest_event": newest_event,
+            "reset_reason": RESET_REASONS.get(reason, str(reason)), "loans": loans}
 
 
 def parse_event(payload: bytes) -> dict:
     if len(payload) != EVENT_LEN:
-        raise ValueError("EVENT must be 20 bytes")
-    event, bay, kind, late, loan_id, borrower, session_id, t_ms = struct.unpack(
-        "<BBBBIIII", payload)
+        raise ValueError("EVENT must be 28 bytes")
+    event, bay, kind, late, loan_id, borrower, session_id, t_ms, number, boot_id = struct.unpack(
+        "<BBBBIIIIII", payload)
     return {"event": event, "bay": bay, "type": kind, "late": late, "loan_id": loan_id,
-            "borrower": borrower, "session_id": session_id, "t_ms": t_ms}
+            "borrower": borrower, "session_id": session_id, "t_ms": t_ms,
+            "number": number, "boot_id": boot_id}
 
 
 def parse_ack(payload: bytes):
@@ -178,6 +184,11 @@ def diag_text(d: dict) -> str:
     for name in DIAG_TASKS:
         lines.append(f"{name:<12}{d['cpu_percent'][name]:>7.1f}{d['stack_free'].get(name, ''):>12}")
     return "\n".join(lines)
+
+
+def events_payload(after: int) -> bytes:
+    """GET_EVENTS: replay what follows event number `after`."""
+    return struct.pack("<I", after)
 
 
 # ---- names ----

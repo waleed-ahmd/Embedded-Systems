@@ -61,6 +61,9 @@
 #define REALTIME_CORE 1
 #define COMM_CORE 0
 
+/* 1 allows the host to hang a task on purpose, to demonstrate watchdog recovery. */
+#define FAULT_INJECTION 1
+
 /* A station task that stops feeding the watchdog for this long resets the chip. */
 #define WATCHDOG_TIMEOUT_MS 3000U
 

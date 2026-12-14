@@ -78,6 +78,17 @@ the task watchdog: one that stops running for 3 seconds resets the chip, and
 `diag` reports the reset reason afterwards. A fourth task, `load` (priority 2,
 core 1), does nothing until switched on for the overload test.
 
+## Event history and recovery
+
+The station keeps its last 128 events, so a laptop that was closed or unplugged
+collects what it missed when it returns, without duplicates. If more than 128
+happened, the dashboard's activity log says how many were lost. The history is in
+RAM: a reset clears it, and the dashboard then marks open loans **Needs checking**.
+
+To show watchdog recovery, type `hang controller` (or `sensor`, `comm`) in the host
+agent. The board resets about 3 seconds later. `diag` then shows the reset reason,
+and the station waits for `reconcile` again.
+
 ## Timing evidence
 
 The control target is that the outputs reflect a switch change within 100 ms,
@@ -332,6 +343,8 @@ firmware/
     hardware.c/.h         GPIO access and simulated presence readings
     sensor.c/.h           Sensor task and physical switch debounce
     controller.c/.h       Station state ownership and local outputs
+    event_buffer.c/.h     Portable ring of recent events for replay
+    diagnostics.c/.h      Latency, CPU and stack figures; load and hang tests
     communication.c/.h    UART0 owner: host commands in, ACKs/events/status out
     proto.c/.h            Portable framing, CRC and message packing
     loan_manager.c/.h     Portable loan state machine

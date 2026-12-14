@@ -14,6 +14,7 @@ static atomic_uint pending_edge_us; /* 0 = no edge waiting */
 static atomic_uint latency_last_us, latency_max_us, latency_samples, latency_misses;
 
 static atomic_bool load_on;
+static atomic_uint hang_mask;
 static TaskHandle_t tasks[DIAG_TASK_COUNT];
 
 void diag_init(void)
@@ -113,6 +114,20 @@ void diag_collect(diag_t *out)
 void diag_set_load(bool on)
 {
     atomic_store(&load_on, on);
+}
+
+void diag_request_hang(int index)
+{
+    atomic_fetch_or(&hang_mask, 1U << index);
+}
+
+void diag_hang_point(int index)
+{
+    /* As in L12: block forever, which only the watchdog can notice. */
+    while (atomic_load(&hang_mask) & (1U << index))
+    {
+        vTaskDelay(portMAX_DELAY);
+    }
 }
 
 void load_task(void *pvParameters)

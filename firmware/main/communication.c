@@ -17,6 +17,9 @@
 #include "hardware.h"
 #include "proto.h"
 #include "diagnostics.h"
+#include "event_buffer.h"
+#include "esp_random.h"
+#include "esp_system.h"
 #include "esp_task_wdt.h"
 #include "driver/uart.h"
 #include "esp_timer.h"
@@ -26,6 +29,9 @@ static const char *TAG = "COMM";
 
 static frame_rx_t rx;   /* static: keeps ~160 bytes of buffer off the task stack */
 static uint16_t tx_seq; /* one sequence counter for everything we send */
+
+static event_buffer_t history; /* what a reconnecting host can ask for */
+static uint32_t boot_id;
 
 /* the last command forwarded to the controller */
 static bool last_valid; /* false until the first command */
@@ -46,6 +52,30 @@ static void send_ack(uint16_t acked_seq, uint8_t status)
     msg_t m;
     msg_ack(&m, tx_seq++, acked_seq, status);
     send_msg(&m);
+}
+
+static void send_event(const loan_event_t *e)
+{
+    msg_t m;
+    msg_event(&m, tx_seq++, e, boot_id);
+    send_msg(&m);
+}
+
+/* One batch after `after`; the host asks again while it is still behind. */
+static void replay_events(uint32_t after)
+{
+    uint32_t number = after + 1U;
+    uint32_t first = event_buffer_first(&history);
+    if (number < first)
+    {
+        number = first;
+    }
+    loan_event_t e;
+    for (unsigned n = 0; n < EVENT_REPLAY_BATCH && event_buffer_get(&history, number, &e); ++n)
+    {
+        send_event(&e);
+        ++number;
+    }
 }
 
 static command_type_t command_type(uint8_t msg_type)
@@ -97,7 +127,22 @@ static void handle(const station_queues_t *q, const msg_t *m)
         }
         return;
     }
-    /* Diagnostics never touch station state, so they are answered here. */
+    /* History and diagnostics never touch station state, so they are answered here. */
+    if (cmd.type == MSG_GET_EVENTS)
+    {
+        replay_events(cmd.after_event);
+        send_ack(cmd.seq, ACK_OK);
+        return;
+    }
+    if (cmd.type == MSG_TEST_HANG)
+    {
+        send_ack(cmd.seq, FAULT_INJECTION ? ACK_OK : ACK_BAD_TYPE);
+        if (FAULT_INJECTION)
+        {
+            diag_request_hang(cmd.task);
+        }
+        return;
+    }
     if (cmd.type == MSG_SET_LOAD)
     {
         diag_set_load(cmd.load_on);
@@ -194,6 +239,7 @@ void communication_task(void *pvParameters)
     ESP_ERROR_CHECK(uart_driver_install(PROTO_UART, UART_RX_BUFFER_SIZE, 0, 0, NULL, 0));
     ESP_ERROR_CHECK(uart_param_config(PROTO_UART, &cfg));
     frame_rx_init(&rx);
+    boot_id = esp_random();
 
     /* ESP_LOG also writes to UART0 and would corrupt our frames. Boot text sent before
      * this point is just garbage to the host, which resyncs on the next 0x00. */
@@ -204,6 +250,7 @@ void communication_task(void *pvParameters)
     for (;;)
     {
         ESP_ERROR_CHECK(esp_task_wdt_reset());
+        diag_hang_point(DIAG_TASK_COMM);
         read_uart(q);
 
         while (xQueueReceive(q->ack_queue, &ack, 0) == pdTRUE)
@@ -218,20 +265,27 @@ void communication_task(void *pvParameters)
             send_ack(seq, status);
         }
 
+        /* Take the snapshot before draining events: the controller queues an event
+         * before publishing it, so every event the snapshot counts is then buffered. */
+        bool fresh = xQueueReceive(q->status_queue, &latest, 0) == pdTRUE;
+
         while (xQueueReceive(q->event_queue, &e, 0) == pdTRUE)
         {
-            msg_event(&m, tx_seq++, &e);
-            send_msg(&m);
+            event_buffer_push(&history, &e);
+            send_event(&e);
         }
 
         /* send each new snapshot, and at least every STATUS_PERIOD_MS as a heartbeat */
-        bool fresh = xQueueReceive(q->status_queue, &latest, 0) == pdTRUE;
         int64_t now_us = esp_timer_get_time();
         bool due = now_us - last_status_us >= (int64_t)STATUS_PERIOD_MS * 1000;
         if (latest.sensors_ready && (fresh || due))
         {
+            history_t about = {.boot_id = boot_id,
+                               .first_event = event_buffer_first(&history),
+                               .newest_event = latest.event_number,
+                               .reset_reason = (uint8_t)esp_reset_reason()};
             msg_status(&m, tx_seq++, &latest.station, now_us, latest.sensors_ready,
-                       latest.lost_events);
+                       latest.lost_events, &about);
             send_msg(&m);
             last_status_us = now_us;
         }

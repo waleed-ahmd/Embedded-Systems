@@ -103,6 +103,7 @@ typedef struct
     uint32_t session_id;
     int64_t timestamp_us;
     bool was_overdue;
+    uint32_t number; /* 1, 2, 3... since boot; set by the controller when queued */
 } loan_event_t;
 
 typedef enum

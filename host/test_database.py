@@ -11,9 +11,18 @@ clock = [1_000_000.0]                     # fake host clock, so reboot detection
 database.time.time = lambda: clock[0]
 
 
+station = {"boot": 1, "events": 0}       # the fake station's current boot
+
+
 def status(t_ms, loans=(), reconciled=True, mode=0, session_id=0, last_session_id=0,
-           duration=30):
-    return {"t_ms": t_ms, "present": 0x3F, "attention": 0, "pending": 0, "sensors_ready": True,
+           duration=30, boot=None, first=None, newest=None):
+    if boot is not None and boot != station["boot"]:
+        station.update(boot=boot, events=0)
+    newest = station["events"] if newest is None else newest
+    first = (1 if newest else 0) if first is None else first
+    return {"boot_id": station["boot"], "first_event": first, "newest_event": newest,
+            "reset_reason": "task watchdog",
+            "t_ms": t_ms, "present": 0x3F, "attention": 0, "pending": 0, "sensors_ready": True,
             "reconciled": reconciled, "fault": False, "boards_free": 2, "cables_free": 2,
             "mode": mode, "session_id": session_id, "borrower": 0, "left_s": 0,
             "last_session_id": last_session_id, "lost_events": 0, "loan_duration_s": duration,
@@ -24,7 +33,14 @@ def status(t_ms, loans=(), reconciled=True, mode=0, session_id=0, last_session_i
 def event(kind, bay=0xFF, equipment=2, loan_id=0, borrower=0, session_id=0, late=0):
     code = {v: k for k, v in database.EVENTS.items()}[kind]
     return {"event": code, "bay": bay, "type": equipment, "late": late, "loan_id": loan_id,
-            "borrower": borrower, "session_id": session_id, "t_ms": 0}
+            "borrower": borrower, "session_id": session_id, "t_ms": 0,
+            "number": 0, "boot_id": 0}
+
+
+def emit(e):
+    """Deliver the station's next event."""
+    station["events"] += 1
+    return db.record_event(dict(e, number=station["events"], boot_id=station["boot"]))
 
 
 def tick(seconds):
@@ -57,8 +73,8 @@ assert db.open_session()["name"] == "Alex Murphy"
 
 # loans come from station EVENTs only
 tick(1)
-db.record_event(event("checkout", bay=0, equipment=0, loan_id=1, borrower=1001, session_id=1))
-db.record_event(event("session_finished", session_id=1, borrower=1001))
+emit(event("checkout", bay=0, equipment=0, loan_id=1, borrower=1001, session_id=1))
+emit(event("session_finished", session_id=1, borrower=1001))
 assert db.open_session() is None
 [loan] = db.loans("active")
 assert (loan["name"], loan["equipment"], loan["out_bay"], loan["device_loan_id"]) == \
@@ -68,9 +84,9 @@ tick(1)
 assert db.observe_status(status(3000, loans=[(1, 1001, 0, 0)], last_session_id=1)) == []
 
 tick(1)
-db.record_event(event("overdue", equipment=0, loan_id=1, borrower=1001))
+emit(event("overdue", equipment=0, loan_id=1, borrower=1001))
 assert db.loans("active")[0]["overdue"] == 1
-db.record_event(event("return", bay=1, equipment=0, loan_id=1, borrower=1001, late=1))
+emit(event("return", bay=1, equipment=0, loan_id=1, borrower=1001, late=1))
 [loan] = db.loans("returned")
 assert (loan["return_bay"], loan["late"]) == ("B02", 1)
 assert "Alex Murphy returned board B02 (late)" in [e["text"] for e in db.events()]
@@ -103,14 +119,14 @@ assert notes == ["loan 2 was returned while disconnected"]
 assert db.loans("active") == []
 
 # ---- reboots ----
-db.record_event(event("checkout", bay=3, equipment=1, loan_id=3, borrower=1001, session_id=5))
+emit(event("checkout", bay=3, equipment=1, loan_id=3, borrower=1001, session_id=5))
 tick(1)
 assert db.observe_status(status(9000, loans=[(3, 1001, 1, 0)], last_session_id=5)) == []
 tick(1)                                   # a normal second later, uptime slightly behind: same boot
 assert db.observe_status(status(9900, loans=[(3, 1001, 1, 0)], last_session_id=5)) == []
 first_boot = db.boot_id
 tick(1)
-notes = db.observe_status(status(400, reconciled=False))     # uptime went backwards
+notes = db.observe_status(status(400, reconciled=False, boot=2))    # new boot ID
 assert db.boot_id != first_boot
 assert notes == ["station restarted: 1 open loan(s) need checking by hand"]
 [loan] = db.loans("unknown")
@@ -123,7 +139,7 @@ except ValueError:
     pass
 
 # loan IDs restart after a reboot without clashing with the old boot's loan 1
-db.record_event(event("checkout", bay=0, equipment=0, loan_id=1, borrower=1002, session_id=1))
+emit(event("checkout", bay=0, equipment=0, loan_id=1, borrower=1002, session_id=1))
 assert len(db.loans()) == 4 and db.loans("active")[0]["name"] == "Bea Kowalski"
 db.close()
 
@@ -141,10 +157,55 @@ with tempfile.TemporaryDirectory() as tmp:
     assert db.boot_id == boot
     db.close()
 
-    tick(86_400)                          # a day later: the station has been up only 2 h,
-    db = LoanDB(path)                     # more than before, but far less than a day
-    db.observe_status(status(7_200_000))
+    tick(86_400)                          # a day later the station has been reset,
+    db = LoanDB(path)                     # though its uptime is higher than before
+    db.observe_status(status(7_200_000, boot=3))
     assert db.boot_id != boot
+    db.close()
+
+# ---- event replay after the laptop was away ----
+station.update(boot=10, events=0)
+db = LoanDB(":memory:")
+alex = db.add_student("Alex Murphy", "26000001")
+db.observe_status(status(1000))
+# While away: a loan was taken and returned, and something was removed without a checkout.
+missed = [event("checkout", bay=0, equipment=0, loan_id=1, borrower=1001, session_id=1),
+          event("return", bay=1, equipment=0, loan_id=1, borrower=1001, session_id=2),
+          event("unexpected_removal", bay=2, equipment=1)]
+missed = [dict(e, number=n, boot_id=10, t_ms=2000 * n) for n, e in enumerate(missed, 1)]
+tick(60)
+back = status(61_000, newest=3)
+assert db.observe_status(back) == [] and db.replay_after(back) == 0
+assert db.record_event(missed[1]) is None                 # out of order: ask again
+assert all(db.record_event(e) for e in missed)
+assert db.replay_after(back) is None
+[loan] = db.loans()
+assert (loan["state"], loan["out_bay"], loan["return_bay"]) == ("returned", "B01", "B02")
+assert loan["checked_out_at"] < loan["returned_at"] < database.now_iso()   # dated when it happened
+rows = len(db.events())
+assert [db.record_event(e) for e in missed] == [None] * 3  # replayed twice: no duplicates
+assert len(db.events()) == rows and len(db.loans()) == 1
+assert db.record_event(dict(missed[0], number=4, boot_id=99)) is None      # unknown boot
+
+# ---- the buffer overflowed while away: count what is gone, replay the rest ----
+full = status(90_000, first=73, newest=200)
+assert db.observe_status(full) == ["69 event(s) lost: overwritten before the laptop collected them"]
+assert db.replay_after(full) == 72
+db.close()
+
+# ---- a database from before event replay is upgraded in place ----
+with tempfile.TemporaryDirectory() as tmp:
+    path = os.path.join(tmp, "old.db")
+    old = database.sqlite3.connect(path)
+    old.execute("CREATE TABLE boots (id INTEGER PRIMARY KEY, seen_at TEXT NOT NULL, "
+                "last_t_ms INTEGER NOT NULL, last_seen REAL NOT NULL, "
+                "reconciled INTEGER NOT NULL DEFAULT 0)")
+    old.execute("INSERT INTO boots VALUES (1, 'x', 0, 0, 0)")
+    old.commit()
+    old.close()
+    db = LoanDB(path)
+    db.observe_status(status(1000))
+    assert db.boot_id == 2
     db.close()
 
 print("database: students, sessions, event-driven loans, recovery and reboots OK")

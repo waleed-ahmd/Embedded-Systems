@@ -103,6 +103,8 @@ class Station:
         self.hub = Hub()
         self.link = None
         self.link_state = {"state": "connecting", "detail": f"opening {port}", "since": time.time()}
+        self.replay_asked = 0.0           # host time of the last GET_EVENTS
+        self.replay_batch_end = 0         # number of the last event that request can return
         self.last_session_tried = 0       # session ids must increase, even after a lost ACK
         self.cmd_lock = threading.Lock()  # one TA command at a time
 
@@ -121,15 +123,29 @@ class Station:
         try:
             for note in self.db.observe_status(s):
                 self._event(self.db.log_note("repair", note))
+            # Fetch missed events. post() does not block this reader thread; if the request
+            # or a reply is lost, the next STATUS asks again.
+            after = self.db.replay_after(s)
+            if after is not None and self.link and time.time() - self.replay_asked > 0.3:
+                self.request_events(after)
         except Exception as err:          # never let a DB problem stop the serial reader
             self.on_log(f"database: {err}")
         self.hub.publish({"type": "status", "status": self.view(s)})
 
     def on_event(self, e):
         try:
-            self._event(self.db.record_event(e))
+            row = self.db.record_event(e)
+            if row:                       # None: duplicate or out of order
+                self._event(row)
+                if e["number"] == self.replay_batch_end:  # full batch: there may be more
+                    self.request_events(e["number"])
         except Exception as err:
             self.on_log(f"database: {err}")
+
+    def request_events(self, after):
+        self.replay_asked = time.time()
+        self.replay_batch_end = after + p.EVENT_REPLAY_BATCH
+        self.link.post(p.GET_EVENTS, p.events_payload(after))
 
     def on_link(self, state, detail):
         self.link_state = {"state": state, "detail": detail, "since": time.time()}

@@ -258,7 +258,8 @@ static void status_and_event(void)
     assert(taken.type == EVENT_CHECKOUT);
 
     msg_t m;
-    msg_status(&m, 5, &s, 3 * SEC, true, 70000);
+    history_t about = {.boot_id = 55, .first_event = 1, .newest_event = 9, .reset_reason = 6};
+    msg_status(&m, 5, &s, 3 * SEC, true, 70000, &about);
     const uint8_t *p = m.payload;
     assert(m.type == MSG_STATUS && m.seq == 5);
     assert(m.payload_len == STATUS_FIXED_LEN + STATUS_LOAN_LEN);
@@ -273,25 +274,44 @@ static void status_and_event(void)
     assert(get_u32(&p[21]) == 1);
     assert(get_u16(&p[25]) == 0xFFFF); /* lost_events saturates */
     assert(get_u32(&p[27]) == 7200); /* loan length for new loans */
-    assert(p[31] == 1);
-    assert(get_u32(&p[32]) == 1 && get_u32(&p[36]) == 101);
-    assert(p[40] == EQUIPMENT_BOARD && p[41] == 0);
-    assert(get_u32(&p[42]) == 7199);
+    assert(get_u32(&p[31]) == 55 && get_u32(&p[35]) == 1 && get_u32(&p[39]) == 9);
+    assert(p[43] == 6 && p[44] == 1);
+    assert(get_u32(&p[45]) == 1 && get_u32(&p[49]) == 101);
+    assert(p[53] == EQUIPMENT_BOARD && p[54] == 0);
+    assert(get_u32(&p[55]) == 7199);
 
-    msg_event(&m, 6, &taken);
+    taken.number = 12;
+    msg_event(&m, 6, &taken, 55);
     assert(m.type == MSG_EVENT && m.seq == 6 && m.payload_len == EVENT_LEN);
     assert(p[0] == EVENT_CHECKOUT && p[1] == ITEM_B01 && p[2] == EQUIPMENT_BOARD && p[3] == 0);
     assert(get_u32(&p[4]) == 1 && get_u32(&p[8]) == 101 && get_u32(&p[12]) == 1);
     assert(get_u32(&p[16]) == 2000);
+    assert(get_u32(&p[20]) == 12 && get_u32(&p[24]) == 55);
 
-    msg_event(&m, 7, &started);
+    msg_event(&m, 7, &started, 55);
     assert(p[0] == EVENT_SESSION_STARTED && p[1] == NO_BAY && p[2] == EQUIPMENT_NONE);
 
     /* idle again: session fields go back to 0 */
     assert(session_finish(&s, 1, 4 * SEC, &e) == RESULT_OK);
-    msg_status(&m, 8, &s, 5 * SEC, true, 0);
+    msg_status(&m, 8, &s, 5 * SEC, true, 0, &about);
     assert(p[10] == SESSION_IDLE && get_u32(&p[11]) == 0 && get_u16(&p[19]) == 0);
     assert(get_u32(&p[21]) == 1 && get_u16(&p[25]) == 0);
+}
+
+static void history_messages(void)
+{
+    msg_t m = {.version = PROTO_VERSION, .type = MSG_GET_EVENTS, .payload_len = 4};
+    proto_cmd_t cmd;
+    put_u32(m.payload, 41);
+    assert(proto_parse_command(&m, &cmd) == ACK_OK && cmd.after_event == 41);
+    m.payload_len = 3;
+    assert(proto_parse_command(&m, &cmd) == ACK_BAD_VALUE);
+    m.type = MSG_TEST_HANG;
+    m.payload_len = 1;
+    m.payload[0] = DIAG_TASK_COMM;
+    assert(proto_parse_command(&m, &cmd) == ACK_OK && cmd.task == DIAG_TASK_COMM);
+    m.payload[0] = DIAG_TASK_COMM + 1;
+    assert(proto_parse_command(&m, &cmd) == ACK_BAD_VALUE);
 }
 
 static void diag_messages(void)
@@ -320,6 +340,7 @@ static void diag_messages(void)
 int main(void)
 {
     diag_messages();
+    history_messages();
     crc_and_cobs();
     shared_vector();
     receiver();

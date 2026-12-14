@@ -53,6 +53,7 @@ void sensor_task(void *pvParameters)
     for (;;)
     {
         ESP_ERROR_CHECK(esp_task_wdt_reset());
+        diag_hang_point(DIAG_TASK_SENSOR);
         equipment_presence_t raw = hardware_read_presence();
         equipment_presence_t output = {0};
         int64_t now = esp_timer_get_time();

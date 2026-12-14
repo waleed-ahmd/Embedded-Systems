@@ -47,6 +47,7 @@ typedef struct
     bool sensors_ready;
     uint32_t sensor_sequence;
     uint32_t lost_events;
+    uint32_t event_number; /* events queued since boot */
     int64_t timestamp_us;
 } station_status_t;
 

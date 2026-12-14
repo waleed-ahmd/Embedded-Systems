@@ -70,6 +70,7 @@ static station_queues_t queues = {
 static station_status_t latest;
 static unsigned overdue_count, return_count;
 static uint32_t measured_edges;
+static uint32_t events_queued;
 
 esp_err_t esp_task_wdt_add(void *task)
 {
@@ -80,6 +81,11 @@ esp_err_t esp_task_wdt_add(void *task)
 esp_err_t esp_task_wdt_reset(void)
 {
     return ESP_OK;
+}
+
+void diag_hang_point(int index)
+{
+    (void)index;
 }
 
 void diag_output_done(uint32_t edge_us)
@@ -134,6 +140,7 @@ BaseType_t xQueueSend(QueueHandle_t queue, const void *value, TickType_t wait)
     if (queue == queues.event_queue)
     {
         const loan_event_t *event = value;
+        assert(event->number == ++events_queued); /* consecutive from 1 */
         overdue_count += event->type == EVENT_OVERDUE;
         if (event->type == EVENT_RETURN)
         {
@@ -226,6 +233,7 @@ int main(void)
     {
         controller_task(&queues);
     }
+    assert(events_queued > 0 && latest.event_number == events_queued);
     assert(measured_edges == 1); /* each timed reading is reported exactly once */
 #ifdef MOVE_PENDING_TEST
     assert(return_count == 1);

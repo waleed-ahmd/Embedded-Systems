@@ -28,19 +28,21 @@ for i in range(len(c_frame) - 1):
             pass
 
 # STATUS: B01 out on loan to 101, C01 overdue, checkout session 3 open
-status = struct.pack("<IBBBBBBBIIHIHIB", 123456, 0b110110, 0b000001, 0b000010, 0b011,
-                     2, 1, 1, 3, 101, 42, 3, 5, 7200, 2)
+status = struct.pack("<IBBBBBBBIIHIHIIIIBB", 123456, 0b110110, 0b000001, 0b000010, 0b011,
+                     2, 1, 1, 3, 101, 42, 3, 5, 7200, 55, 1, 9, 6, 2)
 status += struct.pack("<IIBBI", 1, 101, 0, 0, 2) + struct.pack("<IIBBI", 2, 102, 1, 1, 0)
-assert len(status) == 32 + 2 * 14
+assert len(status) == 45 + 2 * 14
 s = parse_status(status)
 assert s["t_ms"] == 123456 and s["present"] == 0b110110 and s["attention"] == 1
 assert s["pending"] == 2 and s["sensors_ready"] and s["reconciled"] and not s["fault"]
 assert (s["boards_free"], s["cables_free"], s["mode"]) == (2, 1, 1)
 assert (s["session_id"], s["borrower"], s["left_s"]) == (3, 101, 42)
 assert (s["last_session_id"], s["lost_events"], s["loan_duration_s"]) == (3, 5, 7200)
+assert (s["boot_id"], s["first_event"], s["newest_event"], s["reset_reason"]) == \
+    (55, 1, 9, "task watchdog")
 assert s["loans"] == [{"loan_id": 1, "borrower": 101, "type": 0, "overdue": 0, "left_s": 2},
                       {"loan_id": 2, "borrower": 102, "type": 1, "overdue": 1, "left_s": 0}]
-for bad in (status[:-1], status[:31], status + b"\x00"):
+for bad in (status[:-1], status[:44], status + b"\x00"):
     try:
         parse_status(bad)
         assert False, "wrong STATUS length accepted"
@@ -48,11 +50,11 @@ for bad in (status[:-1], status[:31], status + b"\x00"):
         pass
 
 # EVENT: checkout of B01 for borrower 101 in session 3
-e = parse_event(struct.pack("<BBBBIIII", 1, 0, 0, 0, 7, 101, 3, 99000))
+e = parse_event(struct.pack("<BBBBIIIIII", 1, 0, 0, 0, 7, 101, 3, 99000, 12, 55))
 assert e == {"event": 1, "bay": 0, "type": 0, "late": 0, "loan_id": 7, "borrower": 101,
-             "session_id": 3, "t_ms": 99000}
+             "session_id": 3, "t_ms": 99000, "number": 12, "boot_id": 55}
 assert event_text(e) == "EVENT checkout B01 board loan=7 borrower=101 session=3"
-none = parse_event(struct.pack("<BBBBIIII", 6, 0xFF, 2, 0, 0, 0, 0, 5))
+none = parse_event(struct.pack("<BBBBIIIIII", 6, 0xFF, 2, 0, 0, 0, 0, 5, 1, 55))
 assert event_text(none) == "EVENT reconciled"
 
 assert [parse_bay(b) for b in ("B01", "b2", "C01", "c2")] == [0, 1, 2, 3]

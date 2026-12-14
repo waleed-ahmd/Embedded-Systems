@@ -70,7 +70,7 @@ pending returns are never changed. A station with no fault answers `OK`.
 | 6 | NOT_AVAILABLE | nothing left to borrow |
 | 7 | MISMATCH | wrong session ID, or a return for a borrower with no loans |
 
-### STATUS (32 bytes + 14 per active loan)
+### STATUS (45 bytes + 14 per active loan)
 
 | Offset | Field | Notes |
 |---|---|---|
@@ -88,21 +88,48 @@ pending returns are never changed. A station with no fault answers `OK`.
 | 21 | u32 last_session_id | highest session ID used this boot |
 | 25 | u16 lost_events | dropped events or sensor gaps (stops at 65535) |
 | 27 | u32 loan_duration_s | length given to new loans |
-| 31 | u8 loan_count | n |
-| 32 | n × loan | u32 loan_id, u32 borrower_id, u8 type (0 board, 1 cable), u8 overdue, u32 left_s |
+| 31 | u32 boot_id | random per boot |
+| 35 | u32 first_event | oldest event number still buffered, 0 if none |
+| 39 | u32 newest_event | number of events this snapshot reflects |
+| 43 | u8 reset_reason | `esp_reset_reason_t` of the last boot |
+| 44 | u8 loan_count | n |
+| 45 | n × loan | u32 loan_id, u32 borrower_id, u8 type (0 board, 1 cable), u8 overdue, u32 left_s |
 
-### EVENT (20 bytes)
+### EVENT (28 bytes)
 
 | Offset | Field | Notes |
 |---|---|---|
 | 0 | u8 event | 1 checkout, 2 return, 3 overdue, 4 unexpected removal, 5 unexpected return, 6 reconciled, 7 session started, 8 session finished, 9 session expired, 10 return pending, 11 fault cleared |
-| 1 | u8 bay | 0–5, or 0xFF for events without a bay |
+| 1 | u8 bay | 0–3, or 0xFF for events without a bay |
 | 2 | u8 equipment | 0 board, 1 cable, 2 none |
 | 3 | u8 late | 1 if the loan was overdue when it ended |
 | 4 | u32 loan_id | |
 | 8 | u32 borrower_id | |
 | 12 | u32 session_id | |
 | 16 | u32 t_ms | when it happened (station uptime) |
+| 20 | u32 number | 1, 2, 3... since boot |
+| 24 | u32 boot_id | the boot the number belongs to |
+
+## Event history
+
+The station keeps its last 128 events in RAM. The host applies events strictly in
+number order, once each, and remembers the last number per `boot_id`.
+
+| Type | Name | Direction | Payload |
+| --- | --- | --- | --- |
+| 0x0F | GET_EVENTS | host to station | u32 after: replay up to 16 events numbered after this, then ACK |
+| 0x10 | TEST_HANG | host to station | u8 task (0 sensor, 1 controller, 2 comm): watchdog test |
+
+- **Catching up:** when STATUS reports a `newest_event` above the host's last one,
+  the host sends GET_EVENTS, and asks again after each full batch. Nothing is
+  recorded twice, because a repeated number is ignored.
+- **Overflow:** the oldest event is overwritten. If `first_event` is more than one
+  above the host's last number, the difference is logged as lost events. The
+  current loans still come from STATUS.
+- **Reset:** history is lost. The new `boot_id` tells the host to start again from
+  event 1 and to mark open loans as needing a check.
+- TEST_HANG stops the named task for good. The task watchdog resets the chip about
+  3 s later. Set `FAULT_INJECTION` to 0 to refuse it (`BAD_TYPE`).
 
 ## Retries and disconnects
 

@@ -24,7 +24,7 @@ The device keeps working without us.
 """
 import argparse, struct, sys, time
 
-from protocol import (ACK_OK, BAYS, CLEAR_FAULT, GET_DIAG, SET_LOAD, diag_text, EQUIPMENT, EVENTS, FINISH_SESSION, GET_STATUS,
+from protocol import (ACK_OK, BAYS, CLEAR_FAULT, GET_DIAG, SET_LOAD, diag_text, GET_EVENTS, TEST_HANG, events_payload, EQUIPMENT, EVENTS, FINISH_SESSION, GET_STATUS,
                       MODES, RECONCILE, SET_LOAN_DURATION, SIM_BAY, START_CHECKOUT, START_RETURN,
                       ack_text as protocol_ack_text, finish_payload, loan_duration_payload,
                       parse_bay, session_payload, sim_bay_payload)
@@ -155,7 +155,8 @@ def demo(link):
 
 HELP = ("commands: status, reconcile, checkout <borrower>, return <borrower>, finish,\n"
         "          duration <seconds>, clearfault, sim <bay> in|out, demo, stats,\n"
-        "          diag, load on|off, help, quit")
+        "          diag, load on|off,\n"
+        "          events [after], hang sensor|controller|comm, help, quit")
 
 
 def handle(link, words):
@@ -181,6 +182,11 @@ def handle(link, words):
             print(diag_text(link.diag))
     elif cmd == "load" and len(words) == 2 and words[1] in ("on", "off"):
         command(link, SET_LOAD, bytes([words[1] == "on"]))
+    elif cmd == "events" and len(words) <= 2:
+        # the station replays up to 16; they print as they arrive
+        command(link, GET_EVENTS, events_payload(int(words[1]) if len(words) == 2 else 0))
+    elif cmd == "hang" and len(words) == 2 and words[1] in ("sensor", "controller", "comm"):
+        command(link, TEST_HANG, bytes([("sensor", "controller", "comm").index(words[1])]))
     elif cmd == "help":
         print(HELP)
     elif link.status is None:

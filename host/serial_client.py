@@ -46,6 +46,7 @@ class Link:
         self.seq = random.randint(1, 0xFFFF)  # a restarted host won't reuse the device's last seq
         self.acks = queue.Queue()
         self.send_lock = threading.Lock()     # one command in flight: ACKs are matched by seq
+        self.seq_lock = threading.Lock()      # post() and send() share the counter and port
         self.status = None                # latest parsed STATUS
         self.status_time = 0.0            # host time it arrived
         self.diag = None                  # latest parsed DIAG, sent before its ACK
@@ -155,16 +156,27 @@ class Link:
             i = random.randrange(len(out) - 1)
             out[i] ^= 1 << random.randrange(8)
         try:
-            if self.ser:
-                self.ser.write(out)
+            with self.seq_lock:           # never interleave two frames
+                if self.ser:
+                    self.ser.write(out)
         except (self.serial.SerialException, OSError):
             pass                          # the reader thread is already reopening the port
+
+    def _next_seq(self):
+        with self.seq_lock:
+            seq, self.seq = self.seq, (self.seq + 1) & 0xFFFF
+            return seq
+
+    def post(self, mtype, payload=b""):
+        """Send without waiting for the ACK. For requests that are safe to lose or repeat,
+        and the only way to send from a callback (the reader thread is what reads ACKs)."""
+        self.write(frame_encode(mtype, self._next_seq(), payload))
 
     def send(self, mtype, payload=b""):
         """Send a command and wait for its ACK. Returns the ACK status, or None.
         Retries reuse the same seq, so the device can spot the repeat and not act twice."""
         with self.send_lock:
-            seq, self.seq = self.seq, (self.seq + 1) & 0xFFFF
+            seq = self._next_seq()
             frame = frame_encode(mtype, seq, payload)
             while not self.acks.empty():      # stale ACKs from a timed-out command
                 self.acks.get_nowait()
