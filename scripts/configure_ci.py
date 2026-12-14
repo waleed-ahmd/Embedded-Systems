@@ -12,7 +12,7 @@ mode = sys.argv[1]
 # Build real GPIO code with all LEDs and production-duration settings.
 settings = {"SIMULATE_SENSORS": mode, "USE_GREEN_LED": "1",
             "USE_AMBER_LED": "1", "USE_RED_LED": "1",
-            "DEMO_AUTO_CHECKOUT": mode, "DEMO_SHORT_LOANS": mode}
+            "DEMO_SHORT_LOANS": mode}
 for name, value in settings.items():
     text, count = re.subn(rf"(?m)^(\s*#define[ \t]+{name}[ \t]+)[01]\b", rf"\g<1>{value}", text)
     if count != 1:
