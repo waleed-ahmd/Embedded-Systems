@@ -1,7 +1,7 @@
 # LabDock RT
 
 LabDock RT is an ESP32 equipment loan station built in C with ESP-IDF and
-FreeRTOS. It monitors three board bays and three cable bays. Physical
+FreeRTOS. It monitors two board bays and two cable bays. Physical
 occupancy and borrower loans are separate records. Stage 4 adds the laptop link:
 a Python host agent sends commands over USB serial and gets ACKs, loan events and
 status snapshots back. Stage 5 adds the TA dashboard: a local web page backed by
@@ -11,7 +11,7 @@ a SQLite loan database that keeps student names on the laptop.
 
 1. On startup, switches establish physical occupancy. The operator must verify
    host records and reconcile the station before use. Current reconciliation
-   requires all six slots present and no active RAM loans.
+   requires all four slots present and no active RAM loans.
 2. A checkout session identifies one borrower using a nonzero numeric borrower
    reference. No slot or equipment type is selected in advance.
 3. Each stable removal during the session creates a separate loan with its own
@@ -72,6 +72,29 @@ The loan manager has no ESP-IDF or FreeRTOS dependencies. The controller supplie
 monotonic timestamps in microseconds, allowing the same logic to run in native
 unit tests. The protocol code (`proto.c`) is pure C too.
 
+Sensor and controller are pinned to core 1 and communication to core 0, so the
+host link cannot delay sensing or control. All three station tasks are watched by
+the task watchdog: one that stops running for 3 seconds resets the chip, and
+`diag` reports the reset reason afterwards. A fourth task, `load` (priority 2,
+core 1), does nothing until switched on for the overload test.
+
+## Timing evidence
+
+The control target is that the outputs reflect a switch change within 100 ms,
+including the 30 ms debounce.
+
+- **Logic analyser or scope:** GPIO 23 goes high in the switch interrupt and low
+  once the controller has updated the LEDs. The pulse width is the latency.
+- **Firmware's own figures:** `diag` in the host agent prints the last and worst
+  latency, the number of samples and misses, CPU load per task since the previous
+  `diag`, free stack and the last reset reason.
+- **Overload test:** type `load on`, keep working the switches, then run `diag`
+  again. The `load` task takes about 90 % of core 1; the misses should stay at 0.
+- **Flash and RAM:** `idf.py size`.
+
+In a simulated build the measurement starts when the `sim` command is applied
+instead of at a switch interrupt. Quote interview figures from real switches.
+
 ## Host protocol
 
 The laptop and the station exchange COBS-framed messages with a CRC-16, the same
@@ -102,7 +125,7 @@ Only one program can open the serial port, so close the CLI agent and
 
 **Using it**
 
-1. After the station starts, put all six items in the holder and press
+1. After the station starts, put all four items in the holder and press
    **Reconcile** in the banner.
 2. Find or register the student, check their ID card, and press **Start checkout**.
    The student lifts what they need; each item lifted becomes a loan under their name.
@@ -151,15 +174,15 @@ The target is the **original ESP32**. Settings live in
 | Green LED | 18 | Enabled |
 | Amber LED | 19 | Disabled |
 | Red LED | 21 | Disabled |
-| Board switches 1–3 | 25, 26, 27 | Simulated |
-| Cable switches 1–3 | 13, 16, 17 | Simulated |
-| Timing measurement pin | 23 | Reserved for future use |
+| Board switches 1–2 | 25, 26 | Simulated |
+| Cable switches 1–2 | 13, 16 | Simulated |
+| Timing measurement pin | 23 | High from a switch change until the outputs update |
 
 Physical switches use internal pull-ups and active-low logic: LOW means equipment
 is present. LEDs use active-high logic. GPIO assignments are provisional; match
 these settings to your wiring before enabling physical inputs or additional LEDs.
 
-Enabled LEDs summarise all six bays and loans: green indicates an available item without an
+Enabled LEDs summarise all four bays and loans: green indicates an available item without an
 attention flag, amber indicates an active session or loan, and red indicates an
 attention flag, pending return, fault or overdue item. Several colours may be active together.
 
@@ -183,7 +206,7 @@ started from the host agent.
 
 Flash a simulated build, start the host agent and type `demo`. Each step prints
 the session, checkout and return events as the station reports them. Both
-borrowers should finish with no outstanding loans and 3/3 boards and cables
+borrowers should finish with no outstanding loans and 2/2 boards and cables
 available (`status`). With short loans, a slow step can show overdue events,
 which is expected.
 
@@ -200,7 +223,7 @@ You can also drive it by hand:
 > status
 ```
 
-With physical switches, begin with all six pressed and do the lifts and
+With physical switches, begin with all four pressed and do the lifts and
 returns yourself after each session starts.
 
 ## Build and run
@@ -272,7 +295,7 @@ That script writes test results and coverage data to `build_ci/native/`. It
 also runs the protocol tests (`tests/test_proto.c`), the host codec test
 (`python3 host/test_codec.py`), which checks the same encoded frame byte for byte,
 and the loan database test (`python3 host/test_database.py`).
-Tests cover startup reconciliation, six simultaneous loans, different-slot returns,
+Tests cover startup reconciliation, four simultaneous loans, different-slot returns,
 borrower/type isolation, independent deadlines, pending-return retries across
 borrowers and bays, session expiry and invalid returns. Native controller tests
 also check queued on-time returns and movement between bays in one snapshot.

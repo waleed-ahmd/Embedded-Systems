@@ -49,7 +49,7 @@ MESSAGES = {
         p.ACK_BAD_VALUE: "The station refused the session number; try again.",
     },
     "finish": {p.ACK_MISMATCH: "That session has already ended."},
-    "reconcile": {p.ACK_NOT_READY: "Can't reconcile: all six items must be in the holder, "
+    "reconcile": {p.ACK_NOT_READY: "Can't reconcile: all four items must be in the holder, "
                                    "with no loans and no open session."},
     "clear_fault": {p.ACK_NOT_READY: "Can't clear yet: the holder doesn't match the loans. Put "
                                      "back any item taken without a checkout, or take out any "
@@ -151,7 +151,7 @@ class Station:
         if s is None:
             return None
         names = self.db.names_by_ref()
-        bays = [{"name": name, "equipment": "board" if i < 3 else "cable",
+        bays = [{"name": name, "equipment": "board" if i < p.BOARD_BAYS else "cable",
                  "present": bool(s["present"] >> i & 1), "attention": bool(s["attention"] >> i & 1),
                  "pending": bool(s["pending"] >> i & 1)} for i, name in enumerate(p.BAYS)]
         loans = [dict(loan, equipment=p.EQUIPMENT.get(loan["type"], "?"),

@@ -14,7 +14,7 @@ database.time.time = lambda: clock[0]
 def status(t_ms, loans=(), reconciled=True, mode=0, session_id=0, last_session_id=0,
            duration=30):
     return {"t_ms": t_ms, "present": 0x3F, "attention": 0, "pending": 0, "sensors_ready": True,
-            "reconciled": reconciled, "fault": False, "boards_free": 3, "cables_free": 3,
+            "reconciled": reconciled, "fault": False, "boards_free": 2, "cables_free": 2,
             "mode": mode, "session_id": session_id, "borrower": 0, "left_s": 0,
             "last_session_id": last_session_id, "lost_events": 0, "loan_duration_s": duration,
             "loans": [dict(loan_id=i, borrower=b, type=k, overdue=o, left_s=10)

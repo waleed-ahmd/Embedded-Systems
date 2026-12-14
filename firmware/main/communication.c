@@ -16,6 +16,8 @@
 #include "messages.h"
 #include "hardware.h"
 #include "proto.h"
+#include "diagnostics.h"
+#include "esp_task_wdt.h"
 #include "driver/uart.h"
 #include "esp_timer.h"
 #include "esp_log.h"
@@ -93,6 +95,23 @@ static void handle(const station_queues_t *q, const msg_t *m)
         {
             send_ack(cmd.seq, err == ESP_ERR_NOT_SUPPORTED ? ACK_BAD_TYPE : ACK_BAD_VALUE);
         }
+        return;
+    }
+    /* Diagnostics never touch station state, so they are answered here. */
+    if (cmd.type == MSG_SET_LOAD)
+    {
+        diag_set_load(cmd.load_on);
+        send_ack(cmd.seq, ACK_OK);
+        return;
+    }
+    if (cmd.type == MSG_GET_DIAG)
+    {
+        diag_t figures;
+        msg_t reply;
+        diag_collect(&figures);
+        msg_diag(&reply, tx_seq++, &figures);
+        send_msg(&reply);
+        send_ack(cmd.seq, ACK_OK);
         return;
     }
     if (last_valid && cmd.seq == last_seq && cmd.type == last_type)
@@ -181,8 +200,10 @@ void communication_task(void *pvParameters)
     ESP_LOGI(TAG, "starting protocol on UART0: logging off from here");
     esp_log_level_set("*", ESP_LOG_NONE);
 
+    ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
     for (;;)
     {
+        ESP_ERROR_CHECK(esp_task_wdt_reset());
         read_uart(q);
 
         while (xQueueReceive(q->ack_queue, &ack, 0) == pdTRUE)

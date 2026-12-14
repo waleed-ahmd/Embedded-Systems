@@ -16,7 +16,7 @@
 
 #define PROTO_VERSION 1
 #define MSG_HEADER_LEN 4
-#define MSG_MAX_PAYLOAD 128 /* STATUS needs 32 + 14 * 6 = 116 */
+#define MSG_MAX_PAYLOAD 128 /* STATUS needs 32 + 14 * 4 = 88 */
 #define MSG_MAX_LEN (MSG_HEADER_LEN + MSG_MAX_PAYLOAD)
 #define FRAME_MAX_RAW (MSG_MAX_LEN + 2)                          /* + CRC */
 #define FRAME_MAX_WIRE (FRAME_MAX_RAW + FRAME_MAX_RAW / 254 + 2) /* COBS overhead + 0x00 */
@@ -24,6 +24,20 @@
 #define STATUS_FIXED_LEN 32 /* STATUS bytes before the loan list */
 #define STATUS_LOAN_LEN 14  /* bytes per active loan */
 #define EVENT_LEN 20
+#define DIAG_LEN 38
+
+/* Order of the tasks in DIAG. The first DIAG_STACK_COUNT also report free stack. */
+enum
+{
+    DIAG_TASK_SENSOR,
+    DIAG_TASK_CONTROLLER,
+    DIAG_TASK_COMM,
+    DIAG_TASK_LOAD,
+    DIAG_TASK_IDLE0,
+    DIAG_TASK_IDLE1,
+    DIAG_TASK_COUNT
+};
+#define DIAG_STACK_COUNT DIAG_TASK_IDLE0
 #define NO_BAY 0xFF /* EVENT bay field for events without a bay */
 
 /* STATUS flags byte */
@@ -45,6 +59,9 @@ enum
     MSG_SIM_BAY = 0x09,        /* host -> device: u8 bay, u8 present           */
     MSG_SET_LOAN_DURATION = 0x0A, /* host -> device: u32 seconds for new loans */
     MSG_CLEAR_FAULT = 0x0B,       /* host -> device: no payload; holder checked */
+    MSG_GET_DIAG = 0x0C,          /* host -> device: no payload; answered with DIAG */
+    MSG_SET_LOAD = 0x0D,          /* host -> device: u8 on, overload test task  */
+    MSG_DIAG = 0x0E,              /* device -> host: timing and resource figures */
 };
 
 /* ACK status */
@@ -79,7 +96,19 @@ typedef struct
     uint32_t duration_s;
     uint8_t bay;
     bool present;
+    bool load_on;
 } proto_cmd_t;
+
+/* Timing and resource figures for one DIAG message. */
+typedef struct
+{
+    uint32_t latency_last_us, latency_max_us; /* switch edge to outputs updated */
+    uint32_t latency_samples, latency_misses; /* misses: over the control deadline */
+    uint16_t stack_free[DIAG_STACK_COUNT];    /* bytes never used */
+    uint16_t cpu_permille[DIAG_TASK_COUNT];   /* of one core, since the last DIAG */
+    uint8_t load_on;
+    uint8_t reset_reason; /* esp_reset_reason_t */
+} diag_t;
 
 /* ---- building blocks ---- */
 uint16_t crc16_ccitt(const uint8_t *data, size_t len);
@@ -135,6 +164,7 @@ void msg_ack(msg_t *m, uint16_t seq, uint16_t acked_seq, uint8_t status);
 void msg_status(msg_t *m, uint16_t seq, const loan_station_t *s, int64_t now_us, bool sensors_ready,
                 uint32_t lost_events);
 void msg_event(msg_t *m, uint16_t seq, const loan_event_t *e);
+void msg_diag(msg_t *m, uint16_t seq, const diag_t *d);
 
 /* Checks version, type, payload length and values. Returns ACK_OK and fills *cmd,
  * or the ACK status to send back. */

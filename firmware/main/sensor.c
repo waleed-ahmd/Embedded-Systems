@@ -1,6 +1,8 @@
 #include "sensor.h"
 #include "config.h"
 #include "messages.h"
+#include "diagnostics.h"
+#include "esp_task_wdt.h"
 #include "freertos/task.h"
 #include "esp_timer.h"
 #include "esp_err.h"
@@ -9,6 +11,7 @@
 /* Keep interrupts short: debounce and queue operations run in the task. */
 static void IRAM_ATTR switch_isr(void *arg)
 {
+    diag_edge_mark(); /* timestamp the edge for the latency measurement */
     BaseType_t woken = pdFALSE;
     vTaskNotifyGiveFromISR((TaskHandle_t)arg, &woken);
     if (woken)
@@ -42,11 +45,14 @@ void sensor_task(void *pvParameters)
     int64_t since[ITEM_COUNT] = {0};
     bool initial = true;
     bool published = false;
+    uint32_t edge_us = 0; /* held until a reading carrying it is queued */
 #if !SIMULATE_SENSORS
     setup_interrupts();
 #endif
+    ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
     for (;;)
     {
+        ESP_ERROR_CHECK(esp_task_wdt_reset());
         equipment_presence_t raw = hardware_read_presence();
         equipment_presence_t output = {0};
         int64_t now = esp_timer_get_time();
@@ -84,12 +90,35 @@ void sensor_task(void *pvParameters)
             changed = true;
             published = true;
         }
+        if (changed && edge_us == 0)
+        {
+            edge_us = diag_edge_take();
+        }
+        else if (!changed)
+        {
+            bool settled = true;
+            for (int i = 0; i < ITEM_COUNT; ++i)
+            {
+                settled &= candidate[i] == stable[i];
+            }
+            if (settled)
+            {
+                diag_edge_expire(2U * SENSOR_DEBOUNCE_MS * 1000U);
+            }
+        }
         if (changed || retry)
         {
-            sensor_event_t event = {output, ++seq, esp_timer_get_time()};
+            sensor_event_t event = {.presence = output,
+                                    .sequence = ++seq,
+                                    .timestamp_us = esp_timer_get_time(),
+                                    .edge_us = edge_us};
             /* FIFO preserves stable transitions under ordinary load.
              * On saturation retry a current snapshot; sequence gap is visible. */
             retry = xQueueSend(q->sensor_queue, &event, 0) != pdTRUE;
+            if (!retry)
+            {
+                edge_us = 0;
+            }
         }
         /* Simulated bays never notify, so this just polls every SENSOR_RECHECK_MS. */
         TickType_t wait = pdMS_TO_TICKS(SENSOR_RECHECK_MS);

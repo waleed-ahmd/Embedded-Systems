@@ -25,7 +25,7 @@ START_CHECKOUT with seq 0x0102, session 7, borrower 101 is
 
 ## Messages
 
-Bays are numbered 0–5: B01, B02, B03, C01, C02, C03.
+Bays are numbered 0–3: B01, B02, C01, C02.
 
 | Type | Name | Direction | Payload | ACK? |
 |---|---|---|---|---|
@@ -51,7 +51,7 @@ are already out keep their deadline. The value starts at the firmware default
 
 `CLEAR_FAULT` is sent after the operator has physically checked the holder. The
 station clears the fault and the attention flags only if every item is accounted
-for: for each type, items in a bay plus items on an active loan must equal 3 (a
+for: for each type, items in a bay plus items on an active loan must equal 2 (a
 pending return counts once, as its loan). If not, it answers `NOT_READY` and the
 operator must put the holder right first (put a taken item back, or take out an
 item that was pushed in without a return session). Active loans, deadlines and
@@ -117,3 +117,22 @@ pending returns are never changed. A station with no fault answers `OK`.
   every second (our addition; the lab agent doesn't do this).
 - Nothing in the station waits for the host. The comm task is the lowest-priority
   application task, and it only reads its queues with a zero timeout.
+
+## Diagnostics
+
+| Type | Name | Direction | Payload |
+| --- | --- | --- | --- |
+| 0x0C | GET_DIAG | host to device | none; the device sends DIAG, then ACK |
+| 0x0D | SET_LOAD | host to device | u8 on (0 or 1): overload test task |
+| 0x0E | DIAG | device to host | 38 bytes, below |
+
+| Offset | Field | Meaning |
+| --- | --- | --- |
+| 0 | u32 latency_last_us | switch change to outputs updated |
+| 4 | u32 latency_max_us | worst since boot |
+| 8 | u32 samples | changes measured |
+| 12 | u32 misses | samples over the 100 ms deadline |
+| 16 | u16 × 4 | free stack in bytes: sensor, controller, comm, load |
+| 24 | u16 × 6 | CPU use in tenths of a percent of one core since the last DIAG: sensor, controller, comm, load, idle core 0, idle core 1 |
+| 36 | u8 load_on | overload task running |
+| 37 | u8 reset_reason | `esp_reset_reason_t` of the last boot |

@@ -11,6 +11,7 @@ typedef struct
     equipment_presence_t presence;
     uint32_t sequence;
     int64_t timestamp_us;
+    uint32_t edge_us; /* first switch edge behind this reading, 0 = none */
 } sensor_event_t;
 
 typedef enum

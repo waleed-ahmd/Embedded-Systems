@@ -12,10 +12,8 @@ typedef enum
 {
     ITEM_B01,
     ITEM_B02,
-    ITEM_B03,
     ITEM_C01,
     ITEM_C02,
-    ITEM_C03,
     ITEM_COUNT
 } item_id_t;
 

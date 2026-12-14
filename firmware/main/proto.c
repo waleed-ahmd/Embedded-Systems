@@ -273,6 +273,29 @@ void msg_event(msg_t *m, uint16_t seq, const loan_event_t *e)
     m->payload_len = EVENT_LEN;
 }
 
+void msg_diag(msg_t *m, uint16_t seq, const diag_t *d)
+{
+    uint8_t *p = m->payload;
+    m->version = PROTO_VERSION;
+    m->type = MSG_DIAG;
+    m->seq = seq;
+    put_u32(&p[0], d->latency_last_us);
+    put_u32(&p[4], d->latency_max_us);
+    put_u32(&p[8], d->latency_samples);
+    put_u32(&p[12], d->latency_misses);
+    for (int i = 0; i < DIAG_STACK_COUNT; i++)
+    {
+        put_u16(&p[16 + 2 * i], d->stack_free[i]);
+    }
+    for (int i = 0; i < DIAG_TASK_COUNT; i++)
+    {
+        put_u16(&p[24 + 2 * i], d->cpu_permille[i]);
+    }
+    p[36] = d->load_on;
+    p[37] = d->reset_reason;
+    m->payload_len = DIAG_LEN;
+}
+
 uint8_t proto_parse_command(const msg_t *m, proto_cmd_t *cmd)
 {
     const uint8_t *p = m->payload;
@@ -287,7 +310,15 @@ uint8_t proto_parse_command(const msg_t *m, proto_cmd_t *cmd)
     case MSG_GET_STATUS:
     case MSG_RECONCILE:
     case MSG_CLEAR_FAULT:
+    case MSG_GET_DIAG:
         return m->payload_len == 0 ? ACK_OK : ACK_BAD_VALUE;
+    case MSG_SET_LOAD:
+        if (m->payload_len != 1 || p[0] > 1)
+        {
+            return ACK_BAD_VALUE;
+        }
+        cmd->load_on = p[0] == 1;
+        return ACK_OK;
     case MSG_SET_LOAN_DURATION:
         if (m->payload_len != 4)
         {

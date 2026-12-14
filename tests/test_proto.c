@@ -188,9 +188,9 @@ static void parse_commands(void)
 
     m.type = MSG_SIM_BAY;
     m.payload_len = 2;
-    m.payload[0] = ITEM_C03;
+    m.payload[0] = ITEM_C02;
     m.payload[1] = 1;
-    assert(proto_parse_command(&m, &cmd) == ACK_OK && cmd.bay == ITEM_C03 && cmd.present);
+    assert(proto_parse_command(&m, &cmd) == ACK_OK && cmd.bay == ITEM_C02 && cmd.present);
     m.payload[0] = ITEM_B01;
     m.payload[1] = 0;
     assert(proto_parse_command(&m, &cmd) == ACK_OK && cmd.bay == ITEM_B01 && !cmd.present);
@@ -229,7 +229,7 @@ static void parse_commands(void)
 
     m.type = MSG_SIM_BAY;
     m.payload_len = 2;
-    m.payload[0] = ITEM_COUNT; /* bay 6 does not exist */
+    m.payload[0] = ITEM_COUNT; /* bay 4 does not exist */
     m.payload[1] = 1;
     assert(proto_parse_command(&m, &cmd) == ACK_BAD_VALUE);
     m.payload[0] = ITEM_B01;
@@ -245,7 +245,7 @@ static void parse_commands(void)
 
 static void status_and_event(void)
 {
-    /* all six present, borrower 101 takes B01 in session 1 */
+    /* all four present, borrower 101 takes B01 in session 1 */
     loan_station_t s = {.loan_duration_s = 7200};
     loan_event_t started, e;
     for (int i = 0; i < ITEM_COUNT; i++)
@@ -263,10 +263,10 @@ static void status_and_event(void)
     assert(m.type == MSG_STATUS && m.seq == 5);
     assert(m.payload_len == STATUS_FIXED_LEN + STATUS_LOAN_LEN);
     assert(get_u32(&p[0]) == 3000);
-    assert(p[4] == 0x3E); /* B01 lifted, the other five present */
+    assert(p[4] == 0x0E); /* B01 lifted, the other three present */
     assert(p[5] == 0 && p[6] == 0);
     assert(p[7] == (FLAG_SENSORS_READY | FLAG_RECONCILED));
-    assert(p[8] == 2 && p[9] == 3);
+    assert(p[8] == 1 && p[9] == 2);
     assert(p[10] == SESSION_CHECKOUT);
     assert(get_u32(&p[11]) == 1 && get_u32(&p[15]) == 101);
     assert(get_u16(&p[19]) == 58); /* opened at 1 s for 60 s, now 3 s */
@@ -294,8 +294,32 @@ static void status_and_event(void)
     assert(get_u32(&p[21]) == 1 && get_u16(&p[25]) == 0);
 }
 
+static void diag_messages(void)
+{
+    msg_t m = {.version = PROTO_VERSION, .type = MSG_SET_LOAD, .payload_len = 1};
+    proto_cmd_t cmd;
+    m.payload[0] = 1;
+    assert(proto_parse_command(&m, &cmd) == ACK_OK && cmd.load_on);
+    m.payload[0] = 2;
+    assert(proto_parse_command(&m, &cmd) == ACK_BAD_VALUE);
+    m.type = MSG_GET_DIAG;
+    assert(proto_parse_command(&m, &cmd) == ACK_BAD_VALUE); /* takes no payload */
+    m.payload_len = 0;
+    assert(proto_parse_command(&m, &cmd) == ACK_OK);
+
+    diag_t d = {.latency_max_us = 41000, .latency_samples = 7, .load_on = 1, .reset_reason = 6};
+    d.stack_free[DIAG_TASK_LOAD] = 900;
+    d.cpu_permille[DIAG_TASK_IDLE1] = 1000;
+    msg_diag(&m, 9, &d);
+    assert(m.type == MSG_DIAG && m.payload_len == DIAG_LEN);
+    assert(get_u32(&m.payload[4]) == 41000 && get_u32(&m.payload[8]) == 7);
+    assert(get_u16(&m.payload[22]) == 900 && get_u16(&m.payload[34]) == 1000);
+    assert(m.payload[36] == 1 && m.payload[37] == 6);
+}
+
 int main(void)
 {
+    diag_messages();
     crc_and_cobs();
     shared_vector();
     receiver();

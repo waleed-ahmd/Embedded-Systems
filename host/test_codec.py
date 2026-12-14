@@ -55,7 +55,7 @@ assert event_text(e) == "EVENT checkout B01 board loan=7 borrower=101 session=3"
 none = parse_event(struct.pack("<BBBBIIII", 6, 0xFF, 2, 0, 0, 0, 0, 5))
 assert event_text(none) == "EVENT reconciled"
 
-assert [parse_bay(b) for b in ("B01", "b2", "B3", "C01", "c2", "C03")] == [0, 1, 2, 3, 4, 5]
+assert [parse_bay(b) for b in ("B01", "b2", "C01", "c2")] == [0, 1, 2, 3]
 
 random.seed(2)
 for _ in range(2000):

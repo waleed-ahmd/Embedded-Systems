@@ -164,7 +164,7 @@ function renderBanners() {
         "Fault cleared.") }, "I've checked it: clear fault")));
   } else if (!s.reconciled && s.sensors_ready) {
     box.append(banner("info", "Station not reconciled.",
-      " After a restart, put all six items in the holder, check the loan records, then reconcile.",
+      " After a restart, put all four items in the holder, check the loan records, then reconcile.",
       el("button", { class: "btn btn-primary", onclick: (e) => command(e.target, "POST", "/api/reconcile", null,
         "Station reconciled and ready.") }, "Reconcile")));
   }

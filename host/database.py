@@ -404,7 +404,7 @@ def describe_event(kind, bay, equipment, e, student):
         "overdue": f"{who}'s {equipment} is overdue",
         "unexpected_removal": f"{item} removed without a checkout: check the holder",
         "unexpected_return": f"{item} put back outside a return: check the holder",
-        "reconciled": "station reconciled: all six bays full",
+        "reconciled": "station reconciled: all four bays full",
         "session_started": f"session {e.get('session_id')} opened for {who}",
         "session_finished": f"session {e.get('session_id')} finished",
         "session_expired": f"session {e.get('session_id')} timed out",

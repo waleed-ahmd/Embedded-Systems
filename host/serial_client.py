@@ -18,8 +18,8 @@ import struct
 import threading
 import time
 
-from protocol import ACK, ACK_BUSY, EVENT, STATUS, frame_encode, frame_decode, parse_ack, \
-    parse_event, parse_status
+from protocol import ACK, ACK_BUSY, DIAG, EVENT, STATUS, frame_encode, frame_decode, parse_ack, \
+    parse_diag, parse_event, parse_status
 
 BAUD = 115200
 RETRIES = 3
@@ -48,6 +48,7 @@ class Link:
         self.send_lock = threading.Lock()     # one command in flight: ACKs are matched by seq
         self.status = None                # latest parsed STATUS
         self.status_time = 0.0            # host time it arrived
+        self.diag = None                  # latest parsed DIAG, sent before its ACK
         self.last_rx = 0.0
         self.up = False
         self.last_seq = None
@@ -141,6 +142,8 @@ class Link:
                 self.status = parse_status(payload)
                 self.status_time = time.time()
                 self.on_status(self.status)
+            elif mtype == DIAG:
+                self.diag = parse_diag(payload)
             elif mtype == EVENT:
                 self.on_event(parse_event(payload))
         except (ValueError, struct.error):
