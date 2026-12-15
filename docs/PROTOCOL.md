@@ -15,13 +15,13 @@ wire = COBS( version(1) type(1) seq(2) payload(0..128) crc(2) ) 0x00
 - The CRC is CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF) over version..payload.
   The check value is `"123456789"` → `0x29B1`.
 - Every multi-byte field is little-endian and written byte by byte, never as a C struct.
-- `version` is 1. The station refuses any other version with `ACK_BAD_VERSION`.
+- `version` is 3. The station refuses any other version with `ACK_BAD_VERSION`.
 - Each side numbers its own frames with `seq`. The station uses one counter for
   everything it sends, so a gap in the numbers means frames were lost or the station restarted.
 
 Test vector, checked by both `tests/test_proto.c` and `host/test_codec.py`:
 START_CHECKOUT with seq 0x0102, session 7, borrower 101 is
-`06 01 06 02 01 07 01 01 02 65 01 01 03 5e 61 00`.
+`06 03 06 02 01 07 01 01 02 65 01 01 03 b4 67 00`.
 
 ## Messages
 
@@ -78,7 +78,7 @@ pending returns are never changed. A station with no fault answers `OK`.
 | 4 | u8 present_mask | bit i = bay i has an item |
 | 5 | u8 attention_mask | bit i = bay needs the operator |
 | 6 | u8 pending_mask | bit i = return waiting for identification |
-| 7 | u8 flags | bit0 sensors ready, bit1 reconciled, bit2 fault |
+| 7 | u8 flags | bit0 sensors ready, bit1 reconciled, bit2 fault, bit3 data-loss fault |
 | 8 | u8 boards_free | available to borrow |
 | 9 | u8 cables_free | available to borrow |
 | 10 | u8 session_mode | 0 idle, 1 checkout, 2 return |
@@ -95,7 +95,7 @@ pending returns are never changed. A station with no fault answers `OK`.
 | 44 | u8 loan_count | n |
 | 45 | n × loan | u32 loan_id, u32 borrower_id, u8 type (0 board, 1 cable), u8 overdue, u32 left_s |
 
-### EVENT (28 bytes)
+### EVENT (32 bytes)
 
 | Offset | Field | Notes |
 |---|---|---|
@@ -109,6 +109,7 @@ pending returns are never changed. A station with no fault answers `OK`.
 | 16 | u32 t_ms | when it happened (station uptime) |
 | 20 | u32 number | 1, 2, 3... since boot |
 | 24 | u32 boot_id | the boot the number belongs to |
+| 28 | u32 deadline_ms | captured loan deadline in station uptime milliseconds; zero for non-loan events |
 
 ## Event history
 
@@ -163,3 +164,19 @@ number order, once each, and remembers the last number per `boot_id`.
 | 24 | u16 × 6 | CPU use in tenths of a percent of one core since the last DIAG: sensor, controller, comm, load, idle core 0, idle core 1 |
 | 36 | u8 load_on | overload task running |
 | 37 | u8 reset_reason | `esp_reset_reason_t` of the last boot |
+
+## Compatibility and recovery fixes
+
+Protocol version 3 combines four bays and event replay with the Stage 5 safety
+fixes. Update firmware and host together; older protocol versions are rejected.
+Database upgrades check the boot-ID and replay-cursor columns independently,
+including databases already upgraded by Stage 5.
+
+Replayed dates use the host time at which the matching STATUS was received, plus
+the signed difference between the event and STATUS uptime. The same calculation
+handles 32-bit uptime wrap. Loan events carry their captured deadline, so later
+changes to the default duration cannot rewrite historical deadlines.
+
+A sensor sequence gap or dropped controller event latches a data-loss fault.
+CLEAR_FAULT and RECONCILE cannot clear it; verify records before restarting.
+Replay recovers events already in the ring, not events lost before reaching it.

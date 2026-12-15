@@ -10,7 +10,7 @@ run without hardware.
 """
 import struct
 
-VERSION = 1
+VERSION = 3
 
 # message types
 STATUS, EVENT, ACK = 0x01, 0x02, 0x03
@@ -38,7 +38,9 @@ EVENTS = {1: "checkout", 2: "return", 3: "overdue", 4: "unexpected_removal",
 NO_BAY = 0xFF
 
 LOAN_DURATION_MIN_S, LOAN_DURATION_MAX_S = 1, 86400
-STATUS_FIXED_LEN, STATUS_LOAN_LEN, EVENT_LEN = 45, 14, 28
+STATUS_FIXED_LEN, STATUS_LOAN_LEN, EVENT_LEN = 45, 14, 32
+FRAME_MAX_RAW = 4 + 128 + 2
+FRAME_MAX_BODY = FRAME_MAX_RAW + FRAME_MAX_RAW // 254 + 1
 
 
 # ---- framing ----
@@ -118,7 +120,7 @@ def parse_status(payload: bytes) -> dict:
                       "overdue": overdue, "left_s": loan_left_s})
     return {"t_ms": t_ms, "present": present, "attention": attention, "pending": pending,
             "sensors_ready": bool(flags & 1), "reconciled": bool(flags & 2),
-            "fault": bool(flags & 4), "boards_free": boards_free, "cables_free": cables_free,
+            "fault": bool(flags & 4), "data_loss_fault": bool(flags & 8), "boards_free": boards_free, "cables_free": cables_free,
             "mode": mode, "session_id": session_id, "borrower": borrower, "left_s": left_s,
             "last_session_id": last_session_id, "lost_events": lost_events,
             "loan_duration_s": loan_duration_s, "boot_id": boot_id, "first_event": first_event,
@@ -128,12 +130,12 @@ def parse_status(payload: bytes) -> dict:
 
 def parse_event(payload: bytes) -> dict:
     if len(payload) != EVENT_LEN:
-        raise ValueError("EVENT must be 28 bytes")
-    event, bay, kind, late, loan_id, borrower, session_id, t_ms, number, boot_id = struct.unpack(
-        "<BBBBIIIIII", payload)
+        raise ValueError("EVENT must be 32 bytes")
+    event, bay, kind, late, loan_id, borrower, session_id, t_ms, number, boot_id, deadline_ms = struct.unpack(
+        "<BBBBIIIIIII", payload)
     return {"event": event, "bay": bay, "type": kind, "late": late, "loan_id": loan_id,
             "borrower": borrower, "session_id": session_id, "t_ms": t_ms,
-            "number": number, "boot_id": boot_id}
+            "number": number, "boot_id": boot_id, "deadline_ms": deadline_ms}
 
 
 def parse_ack(payload: bytes):

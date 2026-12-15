@@ -14,7 +14,7 @@
 #include <stdbool.h>
 #include "loan_manager.h"
 
-#define PROTO_VERSION 1
+#define PROTO_VERSION 3
 #define MSG_HEADER_LEN 4
 #define MSG_MAX_PAYLOAD 128 /* STATUS needs 45 + 14 * 4 = 101 */
 #define MSG_MAX_LEN (MSG_HEADER_LEN + MSG_MAX_PAYLOAD)
@@ -23,7 +23,7 @@
 
 #define STATUS_FIXED_LEN 45 /* STATUS bytes before the loan list */
 #define STATUS_LOAN_LEN 14  /* bytes per active loan */
-#define EVENT_LEN 28
+#define EVENT_LEN 32
 #define EVENT_REPLAY_BATCH 16 /* events sent for one GET_EVENTS */
 #define DIAG_LEN 38
 
@@ -45,19 +45,20 @@ enum
 #define FLAG_SENSORS_READY (1u << 0)
 #define FLAG_RECONCILED (1u << 1)
 #define FLAG_FAULT (1u << 2)
+#define FLAG_DATA_LOSS (1u << 3) /* sticky until restart and verified reconciliation */
 
 /* message types */
 enum
 {
-    MSG_STATUS = 0x01,         /* device -> host: station snapshot             */
-    MSG_EVENT = 0x02,          /* device -> host: one loan event               */
-    MSG_ACK = 0x03,            /* device -> host: u16 acked_seq, u8 status     */
-    MSG_GET_STATUS = 0x04,     /* host -> device: no payload                   */
-    MSG_RECONCILE = 0x05,      /* host -> device: no payload                   */
-    MSG_START_CHECKOUT = 0x06, /* host -> device: u32 session_id, u32 borrower */
-    MSG_START_RETURN = 0x07,   /* host -> device: u32 session_id, u32 borrower */
-    MSG_FINISH_SESSION = 0x08, /* host -> device: u32 session_id               */
-    MSG_SIM_BAY = 0x09,        /* host -> device: u8 bay, u8 present           */
+    MSG_STATUS = 0x01,            /* device -> host: station snapshot             */
+    MSG_EVENT = 0x02,             /* device -> host: one loan event               */
+    MSG_ACK = 0x03,               /* device -> host: u16 acked_seq, u8 status     */
+    MSG_GET_STATUS = 0x04,        /* host -> device: no payload                   */
+    MSG_RECONCILE = 0x05,         /* host -> device: no payload                   */
+    MSG_START_CHECKOUT = 0x06,    /* host -> device: u32 session_id, u32 borrower */
+    MSG_START_RETURN = 0x07,      /* host -> device: u32 session_id, u32 borrower */
+    MSG_FINISH_SESSION = 0x08,    /* host -> device: u32 session_id               */
+    MSG_SIM_BAY = 0x09,           /* host -> device: u8 bay, u8 present           */
     MSG_SET_LOAN_DURATION = 0x0A, /* host -> device: u32 seconds for new loans */
     MSG_CLEAR_FAULT = 0x0B,       /* host -> device: no payload; holder checked */
     MSG_GET_DIAG = 0x0C,          /* host -> device: no payload; answered with DIAG */

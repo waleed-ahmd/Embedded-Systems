@@ -296,6 +296,9 @@ def create_app(station: Station) -> FastAPI:
 
     @app.post("/api/clear-fault")
     def clear_fault():
+        if station._status_or_fail().get("data_loss_fault"):
+            raise HTTPException(409, "Sensor or event data was lost. Verify loan records before "
+                                     "restarting and reconciling; inventory counts cannot clear this fault.")
         return station._send("clear_fault", p.CLEAR_FAULT,
                              log="TA checked the holder and cleared the fault")
 

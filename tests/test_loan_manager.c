@@ -307,7 +307,8 @@ static void clear_fault(void)
     assert(station_clear_fault(&s, 9 * SEC, &e) == RESULT_NOT_READY);
     presence(&s, ITEM_C02, true, 10 * SEC);
     assert(station_clear_fault(&s, 11 * SEC, &e) == RESULT_OK);
-    assert(s.loans[0].active && s.loans[0].borrower_id == 101 && s.loans[0].deadline_us == deadline);
+    assert(s.loans[0].active && s.loans[0].borrower_id == 101 &&
+           s.loans[0].deadline_us == deadline);
     assert(station_available(&s, EQUIPMENT_BOARD) == 1);
 
     /* A board pushed back in during a fault would be counted twice (bay + loan). */
@@ -322,6 +323,30 @@ static void clear_fault(void)
     station_fault(&s);
     assert(station_clear_fault(&s, 17 * SEC, &e) == RESULT_OK);
     assert(s.slots[ITEM_B01].return_pending && s.loans[0].active);
+}
+
+static void data_loss_fault(void)
+{
+    loan_station_t s = ready();
+    loan_event_t e;
+    start(&s, SESSION_CHECKOUT, 1, 101, SEC);
+    presence(&s, ITEM_B01, false, 2 * SEC);
+    finish(&s, 1, 3 * SEC);
+    int64_t deadline = s.loans[0].deadline_us;
+    station_data_loss(&s);
+    assert(s.fault && s.data_loss_fault);
+    /* Inventory balances, but the missing transaction history is not recovered. */
+    assert(station_clear_fault(&s, 4 * SEC, &e) == RESULT_NOT_READY);
+    assert(e.type == EVENT_NONE && s.loans[0].active);
+    assert(s.loans[0].deadline_us == deadline);
+    assert(session_start(&s, SESSION_RETURN, 2, 101, 60, 5 * SEC, &e) == RESULT_NOT_READY);
+    assert(loan_tick(&s.loans[0], deadline).type == EVENT_OVERDUE);
+    station_fault(&s);
+    assert(s.data_loss_fault);
+    s = ready();
+    station_data_loss(&s);
+    assert(station_reconcile(&s, 6 * SEC, &e) == RESULT_NOT_READY);
+    assert(station_clear_fault(&s, 6 * SEC, &e) == RESULT_NOT_READY);
 }
 
 static void loan_duration(void)
@@ -349,6 +374,7 @@ int main(void)
     multiple_lifted_returns();
     faults();
     clear_fault();
+    data_loss_fault();
     loan_duration();
     puts("PASS: four slots, swapped returns, borrower/type isolation, deadlines, FIFO matching, "
          "expiry, faults, clear fault, loan duration");

@@ -19,7 +19,7 @@ import threading
 import time
 
 from protocol import ACK, ACK_BUSY, DIAG, EVENT, STATUS, frame_encode, frame_decode, parse_ack, \
-    parse_diag, parse_event, parse_status
+    parse_diag, parse_event, parse_status, FRAME_MAX_BODY, VERSION
 
 BAUD = 115200
 RETRIES = 3
@@ -30,6 +30,35 @@ REOPEN_DELAY_S = 1.0
 
 def _ignore(*_args):
     pass
+
+
+class FrameReader:
+    """Discard an oversized frame through its delimiter, keeping memory bounded."""
+
+    def __init__(self):
+        self.reset()
+        self.too_long = 0
+
+    def reset(self):
+        self.buf = bytearray()
+        self.discarding = False
+
+    def feed(self, data):
+        for b in data:
+            if b == 0:
+                if self.buf and not self.discarding:
+                    body = bytes(self.buf)
+                    self.reset()
+                    yield body
+                else:
+                    self.reset()
+            elif not self.discarding:
+                if len(self.buf) >= FRAME_MAX_BODY:
+                    self.buf.clear()
+                    self.discarding = True
+                    self.too_long += 1
+                else:
+                    self.buf.append(b)
 
 
 class Link:
@@ -55,7 +84,7 @@ class Link:
         self.last_seq = None
         self.running = True
         self.stats = {"good": 0, "bad_crc": 0, "bad_cobs": 0, "acks": 0, "retries": 0,
-                      "timeouts": 0, "gaps": 0, "reconnects": 0}
+                      "timeouts": 0, "gaps": 0, "reconnects": 0, "too_long": 0}
         self.ser = None
         try:
             self.ser = self._open()
@@ -98,11 +127,11 @@ class Link:
             return
 
     def reader(self):
-        buf = bytearray()
+        frames = FrameReader()
         while self.running:
             if self.ser is None:
                 self.reopen(f"cannot open {self.port}")
-                buf.clear()
+                frames.reset()
                 continue
             try:
                 data = self.ser.read(256)
@@ -111,23 +140,22 @@ class Link:
                 if not self.running:
                     return
                 self.reopen(err)
-                buf.clear()               # half a frame from before the drop is useless
+                frames.reset()            # half a frame from before the drop is useless
                 continue
             if self.up and time.time() - self.last_rx > LINK_TIMEOUT_S:
                 self._set_up(False, f"nothing heard for {LINK_TIMEOUT_S:.0f} s")
-            for b in data:
-                if b != 0:
-                    buf.append(b)
-                    continue
-                body, buf = bytes(buf), bytearray()
-                if body:
-                    self.on_frame(body)
+            for body in frames.feed(data):
+                self.on_frame(body)
+            self.stats["too_long"] = frames.too_long
 
     def on_frame(self, body):
         try:
             _version, mtype, seq, payload = frame_decode(body)
         except ValueError as err:
             self.stats[str(err)] += 1     # the device's boot log lands here too
+            return
+        if _version != VERSION:
+            self.on_log(f"unsupported protocol version {_version}; expected {VERSION}")
             return
         self.stats["good"] += 1
         self.last_rx = time.time()

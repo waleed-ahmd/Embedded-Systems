@@ -155,7 +155,10 @@ function renderBanners() {
   }
   if (!s) return;
   if (!s.sensors_ready) box.append(banner("warn", "Sensors starting.", " Waiting for the first stable switch readings."));
-  if (s.fault) {
+  if (s.data_loss_fault) {
+    box.append(banner("bad", "Station data lost.",
+      " Sensor or event history is incomplete. Keep the station out of service and verify loan records before restarting and reconciling. Inventory counts cannot clear this fault."));
+  } else if (s.fault) {
     const causes = faultCauses();
     box.append(banner("bad", "Check the holder.",
       ` ${causes.length ? `${causes.join("; ")}.` : "Something moved that the station didn't expect."}`
@@ -175,11 +178,6 @@ function renderBanners() {
   }
 }
 
-/* Which student a bay's item went to: the newest active loan taken from that bay. */
-function loanFromBay(bayName) {
-  return state.loans.find((l) => l.state === "active" && l.out_bay === bayName);
-}
-
 function renderBays() {
   const s = state.status;
   for (const [id, equipment] of [["bays-boards", "board"], ["bays-cables", "cable"]]) {
@@ -187,11 +185,9 @@ function renderBays() {
     row.replaceChildren();
     const bays = s ? s.bays.filter((b) => b.equipment === equipment) : [];
     for (const bay of bays) {
-      const loan = !bay.present && loanFromBay(bay.name);
       let cls = "bay", label = "Empty", who = "";
       if (bay.pending) { cls += " pending"; label = "Return pending"; who = "Waiting for ID"; }
       else if (bay.present) { cls += " in"; label = "In bay"; }
-      else if (loan) { cls += " out"; label = "On loan"; who = loan.name || `borrower ${loan.borrower_ref}`; }
       else { cls += " out"; label = "Empty"; }
       if (bay.attention) cls += " attn";
       row.append(el("div", { class: cls },

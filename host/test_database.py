@@ -22,7 +22,7 @@ def status(t_ms, loans=(), reconciled=True, mode=0, session_id=0, last_session_i
     first = (1 if newest else 0) if first is None else first
     return {"boot_id": station["boot"], "first_event": first, "newest_event": newest,
             "reset_reason": "task watchdog",
-            "t_ms": t_ms, "present": 0x3F, "attention": 0, "pending": 0, "sensors_ready": True,
+            "t_ms": t_ms, "present": 0x0F, "attention": 0, "pending": 0, "sensors_ready": True,
             "reconciled": reconciled, "fault": False, "boards_free": 2, "cables_free": 2,
             "mode": mode, "session_id": session_id, "borrower": 0, "left_s": 0,
             "last_session_id": last_session_id, "lost_events": 0, "loan_duration_s": duration,
@@ -34,7 +34,7 @@ def event(kind, bay=0xFF, equipment=2, loan_id=0, borrower=0, session_id=0, late
     code = {v: k for k, v in database.EVENTS.items()}[kind]
     return {"event": code, "bay": bay, "type": equipment, "late": late, "loan_id": loan_id,
             "borrower": borrower, "session_id": session_id, "t_ms": 0,
-            "number": 0, "boot_id": 0}
+            "number": 0, "boot_id": 0, "deadline_ms": 30000}
 
 
 def emit(e):
@@ -209,3 +209,100 @@ with tempfile.TemporaryDirectory() as tmp:
     db.close()
 
 print("database: students, sessions, event-driven loans, recovery and reboots OK")
+
+# ---- review regressions: independently migrated columns ----
+for extras in ('', ', device_boot INTEGER', ', last_event INTEGER NOT NULL DEFAULT 0'):
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, 'partial-upgrade.db')
+        old = database.sqlite3.connect(path)
+        old.execute('CREATE TABLE boots (id INTEGER PRIMARY KEY, seen_at TEXT NOT NULL, '
+                    'last_t_ms INTEGER NOT NULL, last_seen REAL NOT NULL, '
+                    'reconciled INTEGER NOT NULL DEFAULT 0' + extras + ')')
+        old.execute("INSERT INTO boots (id, seen_at, last_t_ms, last_seen) VALUES (1, 'kept', 0, 0)")
+        old.commit()
+        old.close()
+        for _ in range(2):
+            migrated = LoanDB(path)
+            columns = {r['name'] for r in migrated.conn.execute('PRAGMA table_info(boots)')}
+            assert {'device_boot', 'last_event'} <= columns
+            assert migrated._one('SELECT seen_at FROM boots WHERE id=1')['seen_at'] == 'kept'
+            migrated.close()
+
+# Historical event times are anchored to receipt of STATUS, not replay delivery.
+station.update(boot=50, events=0)
+db = LoanDB(':memory:')
+alex = db.add_student('Alice', 'A')
+snapshot_time = clock[0]
+back = status(61000, newest=2, duration=120)
+db.observe_status(back)
+tick(5)  # Delayed batch: neither timestamps nor deadlines should move by five seconds.
+checkout = dict(event('checkout', bay=0, equipment=0, loan_id=1,
+                      borrower=alex['borrower_ref'], session_id=1),
+                boot_id=50, number=1, t_ms=2000, deadline_ms=32000)
+returned = dict(checkout, event=2, bay=1, number=2, t_ms=33000, late=1)
+assert db.record_event(checkout)
+assert db.record_event(returned)
+loan = db.loans('returned')[0]
+from datetime import datetime
+assert datetime.fromisoformat(loan['checked_out_at']).timestamp() == snapshot_time - 59
+assert datetime.fromisoformat(loan['returned_at']).timestamp() == snapshot_time - 28
+assert datetime.fromisoformat(loan['due_at']).timestamp() == snapshot_time - 29
+assert loan['late'] == 1 and loan['return_bay'] == 'B02'
+assert db.record_event(returned) is None
+# Correct subtraction across 32-bit uptime wrap, without inventing a reboot.
+wrapped = status(80, newest=2, duration=120)
+db.observe_status(wrapped)
+assert abs(db._station_time(0xffffff00) - (clock[0] - 0.336)) < 0.001
+db.close()
+
+# Per-loan remaining time repairs a recovered active deadline; a changed default
+# does not extend an existing loan, and overdue snapshots do not move it to now.
+station.update(boot=51, events=0)
+db = LoanDB(':memory:')
+a = db.add_student('Alice', 'A')
+db.observe_status(status(1000))
+e = dict(event('checkout', bay=0, equipment=0, loan_id=1, borrower=a['borrower_ref']),
+         number=1, boot_id=51, t_ms=2000, deadline_ms=32000)
+assert db.record_event(e)
+s = status(2000, loans=[(1, a['borrower_ref'], 0, 0)], newest=1, duration=120)
+s['loans'][0]['left_s'] = 29
+db.observe_status(s)
+due = db.loans('active')[0]['due_at']
+assert datetime.fromisoformat(due).timestamp() == clock[0] + 29
+tick(1)
+s['t_ms'] += 1000
+s['loans'][0]['left_s'] = 28
+db.observe_status(s)
+assert db.loans('active')[0]['due_at'] == due
+tick(60)
+s['t_ms'] += 60000
+s['loans'][0].update(left_s=0, overdue=1)
+db.observe_status(s)
+assert db.loans('active')[0]['due_at'] == due
+db.close()
+
+# On host restart, pre-STATUS returns wait for replay instead of being inferred
+# from the absence of the loan in the first snapshot.
+with tempfile.TemporaryDirectory() as tmp:
+    path = os.path.join(tmp, 'reconnect.db')
+    station.update(boot=52, events=0)
+    db = LoanDB(path)
+    a = db.add_student('Alice', 'A')
+    db.observe_status(status(1000))
+    e = dict(event('checkout', bay=0, equipment=0, loan_id=1, borrower=a['borrower_ref']),
+             boot_id=52, number=1, t_ms=2000, deadline_ms=32000)
+    assert db.record_event(e)
+    db.close()
+    db = LoanDB(path)
+    returned = dict(e, event=2, number=2, bay=1, t_ms=33000, late=1)
+    assert db.record_event(returned) is None
+    back = status(34000, newest=2)
+    db.observe_status(back)
+    assert db.replay_after(back) == 1
+    assert db.loans('active')  # Do not silently close before receiving the return event.
+    assert db.record_event(returned)
+    loan = db.loans('returned')[0]
+    assert loan['late'] == 1 and loan['return_bay'] == 'B02'
+    db.close()
+
+print('database regressions: partial upgrades, delayed replay, captured deadlines and reconnects OK')

@@ -18,6 +18,7 @@ static loan_event_t event_for(loan_event_type_t type, item_id_t item, const loan
     if (loan)
     {
         e.equipment_type = loan->type;
+        e.deadline_us = loan->deadline_us;
         e.loan_id = loan->loan_id;
         e.borrower_id = loan->borrower_id;
         e.was_overdue = now >= loan->deadline_us;
@@ -74,10 +75,16 @@ void station_fault(loan_station_t *s)
     }
 }
 
+void station_data_loss(loan_station_t *s)
+{
+    s->data_loss_fault = true;
+    station_fault(s);
+}
+
 loan_result_t station_reconcile(loan_station_t *s, int64_t now, loan_event_t *event)
 {
     *event = (loan_event_t){0};
-    if (s->session.mode != SESSION_IDLE)
+    if (s->data_loss_fault || s->session.mode != SESSION_IDLE)
     {
         return RESULT_NOT_READY;
     }
@@ -125,7 +132,7 @@ static unsigned accounted_for(const loan_station_t *s, equipment_type_t type)
 loan_result_t station_clear_fault(loan_station_t *s, int64_t now, loan_event_t *event)
 {
     *event = (loan_event_t){0};
-    if (!s->reconciled)
+    if (s->data_loss_fault || !s->reconciled)
     {
         return RESULT_NOT_READY; /* nothing to compare against yet: reconcile instead */
     }

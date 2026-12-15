@@ -104,11 +104,13 @@ class LoanDB:
         columns = [r["name"] for r in self.conn.execute("PRAGMA table_info(boots)")]
         if "device_boot" not in columns:  # database made before event replay
             self.conn.execute("ALTER TABLE boots ADD COLUMN device_boot INTEGER")
+        if "last_event" not in columns:
             self.conn.execute("ALTER TABLE boots ADD COLUMN last_event INTEGER NOT NULL DEFAULT 0")
-            self.conn.commit()
+        self.conn.commit()
         self.lock = threading.RLock()
         self.boot_id = None               # the boot we are talking to, once a STATUS arrives
         self.loan_duration_s = None       # from the latest STATUS
+        self.status_seen_at = 0.0
         self.uptime_ms = 0                # from the latest STATUS, to date replayed events
 
     def close(self):
@@ -177,6 +179,7 @@ class LoanDB:
         with self.lock, self.conn:
             self.loan_duration_s = s["loan_duration_s"]
             self.uptime_ms = s["t_ms"]
+            self.status_seen_at = time.time()
             boot = self._one("SELECT * FROM boots ORDER BY id DESC LIMIT 1")
             now = time.time()
             if boot is None or boot["device_boot"] != s["boot_id"]:
@@ -267,9 +270,10 @@ class LoanDB:
                      now_iso(now + loan["left_s"]), loan["overdue"],
                      "checkout not seen live (laptop was disconnected); recovered from status"))
                 notes.append(f"recovered loan {loan_id} from station status")
-            elif row["overdue"] != loan["overdue"]:
-                self.conn.execute("UPDATE loans SET overdue = ? WHERE id = ?",
-                                  (loan["overdue"], row["id"]))
+            else:
+                due = now_iso(now + loan["left_s"]) if loan["left_s"] > 0 else row["due_at"]
+                self.conn.execute("UPDATE loans SET overdue = ?, due_at = ? WHERE id = ?",
+                                  (loan["overdue"], due, row["id"]))
         for loan_id, row in mine.items():
             if loan_id not in theirs:
                 self.conn.execute(
@@ -335,6 +339,14 @@ class LoanDB:
 
     # ---- events from the station ----
 
+    def _station_time(self, t_ms):
+        """Date device times from STATUS receipt, not from delayed replay arrival.
+
+        Signed modular subtraction handles the 32-bit uptime clock wrapping.
+        """
+        delta_ms = (t_ms - self.uptime_ms + 0x80000000) % 0x100000000 - 0x80000000
+        return self.status_seen_at + delta_ms / 1000
+
     def record_event(self, e):
         """Store one EVENT and apply it to the loan records. Returns the logged row, or None
         for a duplicate, an out-of-order event, or one from a boot not yet seen in a STATUS."""
@@ -348,12 +360,13 @@ class LoanDB:
                 return None
             self._set_last_event(e["number"])
             # A replayed event happened in the past: date it from the station's uptime.
-            happened = time.time() - max(0, self.uptime_ms - e["t_ms"]) / 1000
+            happened = self._station_time(e["t_ms"])
             at = now_iso(happened)
             student = self._one("SELECT * FROM students WHERE borrower_ref = ?", (e["borrower"],)) \
                 if e["borrower"] else None
+            if kind in ("checkout", "return", "overdue"):
+                due = now_iso(self._station_time(e["deadline_ms"]))
             if kind == "checkout":
-                due = now_iso(happened + self.loan_duration_s) if self.loan_duration_s else None
                 self.conn.execute(
                     "INSERT INTO loans (boot_id, device_loan_id, student_id, borrower_ref, "
                     "equipment, out_bay, session_id, checked_out_at, due_at, state) "
@@ -364,11 +377,11 @@ class LoanDB:
             elif kind == "return":
                 self.conn.execute(
                     "UPDATE loans SET state = 'returned', returned_at = ?, return_bay = ?, "
-                    "late = ?, note = NULL WHERE boot_id = ? AND device_loan_id = ?",
-                    (at, bay, e["late"], self.boot_id, e["loan_id"]))
+                    "late = ?, due_at = ?, note = NULL WHERE boot_id = ? AND device_loan_id = ?",
+                    (at, bay, e["late"], due, self.boot_id, e["loan_id"]))
             elif kind == "overdue":
-                self.conn.execute("UPDATE loans SET overdue = 1 WHERE boot_id = ? AND "
-                                  "device_loan_id = ?", (self.boot_id, e["loan_id"]))
+                self.conn.execute("UPDATE loans SET overdue = 1, due_at = ? WHERE boot_id = ? AND "
+                                  "device_loan_id = ?", (due, self.boot_id, e["loan_id"]))
             elif kind in ("session_finished", "session_expired"):
                 self.conn.execute(
                     "UPDATE sessions SET state = ?, updated_at = ? WHERE boot_id = ? AND "

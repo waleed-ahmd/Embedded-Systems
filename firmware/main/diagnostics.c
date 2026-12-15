@@ -7,8 +7,11 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 
-/* 32-bit microseconds: lock-free on the ESP32, and differences survive wrap-around. */
-static atomic_uint pending_edge_us; /* 0 = no edge waiting */
+/* The ISR/simulator and controller can update the timing GPIO on different
+ * cores. Protect the timestamp, in-flight count and GPIO as one operation. */
+static portMUX_TYPE edge_lock = portMUX_INITIALIZER_UNLOCKED;
+static unsigned pending_edge_us; /* 0 = no edge waiting */
+static unsigned edges_in_flight;
 
 /* Written only by the controller task, read by the communication task. */
 static atomic_uint latency_last_us, latency_max_us, latency_samples, latency_misses;
@@ -26,27 +29,42 @@ void diag_init(void)
 
 void IRAM_ATTR diag_edge_mark(void)
 {
-    unsigned none = 0;
-    unsigned now = (unsigned)esp_timer_get_time() | 1u; /* never 0 */
-    if (atomic_compare_exchange_strong(&pending_edge_us, &none, now))
+    portENTER_CRITICAL_SAFE(&edge_lock);
+    if (pending_edge_us == 0)
     {
+        unsigned now = (unsigned)esp_timer_get_time();
+        /* Reserve zero without moving the timestamp into the future. */
+        pending_edge_us = now ? now : UINT32_MAX;
         gpio_set_level(TIMING_GPIO, 1);
     }
+    portEXIT_CRITICAL_SAFE(&edge_lock);
 }
 
 uint32_t diag_edge_take(void)
 {
-    return atomic_exchange(&pending_edge_us, 0);
+    portENTER_CRITICAL_SAFE(&edge_lock);
+    unsigned edge = pending_edge_us;
+    if (edge != 0)
+    {
+        pending_edge_us = 0;
+        ++edges_in_flight;
+    }
+    portEXIT_CRITICAL_SAFE(&edge_lock);
+    return edge;
 }
 
 void diag_edge_expire(uint32_t max_age_us)
 {
-    unsigned edge = atomic_load(&pending_edge_us);
-    if (edge != 0 && (unsigned)esp_timer_get_time() - edge > max_age_us &&
-        atomic_compare_exchange_strong(&pending_edge_us, &edge, 0))
+    portENTER_CRITICAL_SAFE(&edge_lock);
+    if (pending_edge_us != 0 && (unsigned)esp_timer_get_time() - pending_edge_us > max_age_us)
     {
-        gpio_set_level(TIMING_GPIO, 0);
+        pending_edge_us = 0;
+        if (edges_in_flight == 0)
+        {
+            gpio_set_level(TIMING_GPIO, 0);
+        }
     }
+    portEXIT_CRITICAL_SAFE(&edge_lock);
 }
 
 void diag_output_done(uint32_t edge_us)
@@ -56,7 +74,17 @@ void diag_output_done(uint32_t edge_us)
         return;
     }
     unsigned latency = (unsigned)esp_timer_get_time() - edge_us;
-    gpio_set_level(TIMING_GPIO, 0);
+    portENTER_CRITICAL_SAFE(&edge_lock);
+    if (edges_in_flight != 0)
+    {
+        --edges_in_flight;
+    }
+    /* Finishing one reading must not end a newer edge's timing pulse. */
+    if (pending_edge_us == 0 && edges_in_flight == 0)
+    {
+        gpio_set_level(TIMING_GPIO, 0);
+    }
+    portEXIT_CRITICAL_SAFE(&edge_lock);
     atomic_store(&latency_last_us, latency);
     if (latency > atomic_load(&latency_max_us))
     {

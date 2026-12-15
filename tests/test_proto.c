@@ -75,8 +75,8 @@ static void crc_and_cobs(void)
 static void shared_vector(void)
 {
     /* host/test_codec.py checks the same bytes, so both sides agree on the format */
-    const uint8_t want[] = {0x06, 0x01, 0x06, 0x02, 0x01, 0x07, 0x01, 0x01,
-                            0x02, 0x65, 0x01, 0x01, 0x03, 0x5e, 0x61, 0x00};
+    const uint8_t want[] = {0x06, 0x03, 0x06, 0x02, 0x01, 0x07, 0x01, 0x01,
+                            0x02, 0x65, 0x01, 0x01, 0x03, 0xb4, 0x67, 0x00};
     msg_t m = start_checkout(0x0102, 7, 101);
     uint8_t wire[FRAME_MAX_WIRE];
     size_t w = frame_encode(&m, wire);
@@ -273,7 +273,7 @@ static void status_and_event(void)
     assert(get_u16(&p[19]) == 58); /* opened at 1 s for 60 s, now 3 s */
     assert(get_u32(&p[21]) == 1);
     assert(get_u16(&p[25]) == 0xFFFF); /* lost_events saturates */
-    assert(get_u32(&p[27]) == 7200); /* loan length for new loans */
+    assert(get_u32(&p[27]) == 7200);   /* loan length for new loans */
     assert(get_u32(&p[31]) == 55 && get_u32(&p[35]) == 1 && get_u32(&p[39]) == 9);
     assert(p[43] == 6 && p[44] == 1);
     assert(get_u32(&p[45]) == 1 && get_u32(&p[49]) == 101);
@@ -287,6 +287,7 @@ static void status_and_event(void)
     assert(get_u32(&p[4]) == 1 && get_u32(&p[8]) == 101 && get_u32(&p[12]) == 1);
     assert(get_u32(&p[16]) == 2000);
     assert(get_u32(&p[20]) == 12 && get_u32(&p[24]) == 55);
+    assert(get_u32(&p[28]) == 7202000);
 
     msg_event(&m, 7, &started, 55);
     assert(p[0] == EVENT_SESSION_STARTED && p[1] == NO_BAY && p[2] == EQUIPMENT_NONE);
@@ -296,6 +297,10 @@ static void status_and_event(void)
     msg_status(&m, 8, &s, 5 * SEC, true, 0, &about);
     assert(p[10] == SESSION_IDLE && get_u32(&p[11]) == 0 && get_u16(&p[19]) == 0);
     assert(get_u32(&p[21]) == 1 && get_u16(&p[25]) == 0);
+    station_data_loss(&s);
+    msg_status(&m, 9, &s, 6 * SEC, true, 1, &about);
+    assert(p[7] == (FLAG_SENSORS_READY | FLAG_RECONCILED | FLAG_FAULT | FLAG_DATA_LOSS));
+    assert(m.payload_len == STATUS_FIXED_LEN + STATUS_LOAN_LEN);
 }
 
 static void history_messages(void)

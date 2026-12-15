@@ -6,8 +6,8 @@ static event_buffer_t b; /* about 5 KB: keep it off the stack */
 
 static void push(uint32_t number)
 {
-    loan_event_t e = {.type = EVENT_UNEXPECTED_REMOVAL, .number = number,
-                      .timestamp_us = (int64_t)number * 1000};
+    loan_event_t e = {
+        .type = EVENT_UNEXPECTED_REMOVAL, .number = number, .timestamp_us = (int64_t)number * 1000};
     event_buffer_push(&b, &e);
 }
 

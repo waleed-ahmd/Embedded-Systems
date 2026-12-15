@@ -74,6 +74,7 @@ typedef struct
     /* Length of new loans; the host can change it. Existing deadlines keep theirs. */
     uint32_t loan_duration_s;
     bool fault;
+    bool data_loss_fault; /* missing history cannot be cleared by balancing inventory */
     bool reconciled;
 } loan_station_t;
 
@@ -103,7 +104,8 @@ typedef struct
     uint32_t session_id;
     int64_t timestamp_us;
     bool was_overdue;
-    uint32_t number; /* 1, 2, 3... since boot; set by the controller when queued */
+    int64_t deadline_us; /* captured before a return clears its loan */
+    uint32_t number;     /* 1, 2, 3... since boot; set by the controller when queued */
 } loan_event_t;
 
 typedef enum
@@ -119,6 +121,7 @@ equipment_type_t equipment_type(item_id_t id);
 unsigned station_present(const loan_station_t *s, equipment_type_t type);
 unsigned station_available(const loan_station_t *s, equipment_type_t type);
 void station_fault(loan_station_t *s);
+void station_data_loss(loan_station_t *s);
 loan_result_t station_reconcile(loan_station_t *s, int64_t now, loan_event_t *event);
 /* Operator has checked the holder: clear the fault only if every item is either in a
  * bay or out on an active loan. Loans and deadlines are never changed. */

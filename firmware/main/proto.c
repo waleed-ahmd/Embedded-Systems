@@ -217,6 +217,11 @@ void msg_status(msg_t *m, uint16_t seq, const loan_station_t *s, int64_t now_us,
         flags |= FLAG_FAULT;
     }
 
+    if (s->data_loss_fault)
+    {
+        flags |= FLAG_DATA_LOSS;
+    }
+
     m->version = PROTO_VERSION;
     m->type = MSG_STATUS;
     m->seq = seq;
@@ -276,6 +281,7 @@ void msg_event(msg_t *m, uint16_t seq, const loan_event_t *e, uint32_t boot_id)
     put_u32(&p[16], (uint32_t)(e->timestamp_us / 1000));
     put_u32(&p[20], e->number);
     put_u32(&p[24], boot_id);
+    put_u32(&p[28], (uint32_t)(e->deadline_us / 1000));
     m->payload_len = EVENT_LEN;
 }
 

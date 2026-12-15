@@ -95,7 +95,8 @@ The control target is that the outputs reflect a switch change within 100 ms,
 including the 30 ms debounce.
 
 - **Logic analyser or scope:** GPIO 23 goes high in the switch interrupt and low
-  once the controller has updated the LEDs. The pulse width is the latency.
+  once the controller has updated the LEDs. Overlapping edges keep the pin high until all tracked readings finish; their
+  pulses coalesce. Per-reading latency remains available in DIAG.
 - **Firmware's own figures:** `diag` in the host agent prints the last and worst
   latency, the number of samples and misses, CPU load per task since the previous
   `diag`, free stack and the last reset reason.
@@ -310,6 +311,8 @@ Tests cover startup reconciliation, four simultaneous loans, different-slot retu
 borrower/type isolation, independent deadlines, pending-return retries across
 borrowers and bays, session expiry and invalid returns. Native controller tests
 also check queued on-time returns and movement between bays in one snapshot.
+Diagnostics regressions cover overlapping edges, bounce expiry and uptime wrap.
+Database regressions cover partially upgraded schemas and delayed event replay.
 These checks do not validate physical GPIO operation or real-time scheduling
 on the device.
 
@@ -380,3 +383,12 @@ when a change affects the development workflow.
 ## License
 
 See [LICENSE](LICENSE) for the GNU General Public License, version 3.
+
+### Protocol/database compatibility
+
+The Stage 6 recovery fixes use protocol version 3 with boot IDs in STATUS and
+EVENT, event replay numbers, and captured loan deadlines. Update and flash firmware together with the host. Existing SQLite databases
+are upgraded in place; legacy boots that cannot be identified retain outstanding
+loans as unknown for manual checking. Early events wait for a matching STATUS,
+and active loan deadlines follow station snapshots rather than the current
+new-loan duration setting.
