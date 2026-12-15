@@ -14,16 +14,16 @@
 #include <stdbool.h>
 #include "loan_manager.h"
 
-#define PROTO_VERSION 1
+#define PROTO_VERSION 2
 #define MSG_HEADER_LEN 4
-#define MSG_MAX_PAYLOAD 128 /* STATUS needs 32 + 14 * 6 = 116 */
+#define MSG_MAX_PAYLOAD 128 /* STATUS needs 36 + 14 * 6 = 120 */
 #define MSG_MAX_LEN (MSG_HEADER_LEN + MSG_MAX_PAYLOAD)
 #define FRAME_MAX_RAW (MSG_MAX_LEN + 2)                          /* + CRC */
 #define FRAME_MAX_WIRE (FRAME_MAX_RAW + FRAME_MAX_RAW / 254 + 2) /* COBS overhead + 0x00 */
 
-#define STATUS_FIXED_LEN 32 /* STATUS bytes before the loan list */
+#define STATUS_FIXED_LEN 36 /* STATUS bytes before the loan list */
 #define STATUS_LOAN_LEN 14  /* bytes per active loan */
-#define EVENT_LEN 20
+#define EVENT_LEN 28
 #define NO_BAY 0xFF /* EVENT bay field for events without a bay */
 
 /* STATUS flags byte */
@@ -35,15 +35,15 @@
 /* message types */
 enum
 {
-    MSG_STATUS = 0x01,         /* device -> host: station snapshot             */
-    MSG_EVENT = 0x02,          /* device -> host: one loan event               */
-    MSG_ACK = 0x03,            /* device -> host: u16 acked_seq, u8 status     */
-    MSG_GET_STATUS = 0x04,     /* host -> device: no payload                   */
-    MSG_RECONCILE = 0x05,      /* host -> device: no payload                   */
-    MSG_START_CHECKOUT = 0x06, /* host -> device: u32 session_id, u32 borrower */
-    MSG_START_RETURN = 0x07,   /* host -> device: u32 session_id, u32 borrower */
-    MSG_FINISH_SESSION = 0x08, /* host -> device: u32 session_id               */
-    MSG_SIM_BAY = 0x09,        /* host -> device: u8 bay, u8 present           */
+    MSG_STATUS = 0x01,            /* device -> host: station snapshot             */
+    MSG_EVENT = 0x02,             /* device -> host: one loan event               */
+    MSG_ACK = 0x03,               /* device -> host: u16 acked_seq, u8 status     */
+    MSG_GET_STATUS = 0x04,        /* host -> device: no payload                   */
+    MSG_RECONCILE = 0x05,         /* host -> device: no payload                   */
+    MSG_START_CHECKOUT = 0x06,    /* host -> device: u32 session_id, u32 borrower */
+    MSG_START_RETURN = 0x07,      /* host -> device: u32 session_id, u32 borrower */
+    MSG_FINISH_SESSION = 0x08,    /* host -> device: u32 session_id               */
+    MSG_SIM_BAY = 0x09,           /* host -> device: u8 bay, u8 present           */
     MSG_SET_LOAN_DURATION = 0x0A, /* host -> device: u32 seconds for new loans */
     MSG_CLEAR_FAULT = 0x0B,       /* host -> device: no payload; holder checked */
 };
@@ -134,8 +134,8 @@ bool frame_rx_byte(frame_rx_t *rx, uint8_t byte, msg_t *m);
 void msg_ack(msg_t *m, uint16_t seq, uint16_t acked_seq, uint8_t status);
 /* Snapshot of the station. now_us is the device uptime used for t_ms and time left. */
 void msg_status(msg_t *m, uint16_t seq, const loan_station_t *s, int64_t now_us, bool sensors_ready,
-                uint32_t lost_events);
-void msg_event(msg_t *m, uint16_t seq, const loan_event_t *e);
+                uint32_t lost_events, uint32_t boot_id);
+void msg_event(msg_t *m, uint16_t seq, const loan_event_t *e, uint32_t boot_id);
 
 /* Checks version, type, payload length and values. Returns ACK_OK and fills *cmd,
  * or the ACK status to send back. */

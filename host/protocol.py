@@ -10,7 +10,7 @@ run without hardware.
 """
 import struct
 
-VERSION = 1
+VERSION = 2
 
 # message types
 STATUS, EVENT, ACK = 0x01, 0x02, 0x03
@@ -34,7 +34,7 @@ EVENTS = {1: "checkout", 2: "return", 3: "overdue", 4: "unexpected_removal",
 NO_BAY = 0xFF
 
 LOAN_DURATION_MIN_S, LOAN_DURATION_MAX_S = 1, 86400
-STATUS_FIXED_LEN, STATUS_LOAN_LEN, EVENT_LEN = 32, 14, 20
+STATUS_FIXED_LEN, STATUS_LOAN_LEN, EVENT_LEN = 36, 14, 28
 # Match proto.h: header, maximum payload, CRC and COBS (excluding delimiter).
 FRAME_MAX_RAW = 4 + 128 + 2
 FRAME_MAX_BODY = FRAME_MAX_RAW + FRAME_MAX_RAW // 254 + 1
@@ -100,12 +100,12 @@ def frame_decode(body: bytes):
 # ---- station -> host messages ----
 
 def parse_status(payload: bytes) -> dict:
-    """STATUS payload: 32 fixed bytes, then 14 bytes per active loan."""
+    """STATUS payload: 36 fixed bytes, then 14 bytes per active loan."""
     if len(payload) < STATUS_FIXED_LEN:
         raise ValueError("short STATUS")
     (t_ms, present, attention, pending, flags, boards_free, cables_free, mode,
      session_id, borrower, left_s, last_session_id, lost_events, loan_duration_s,
-     n) = struct.unpack("<IBBBBBBBIIHIHIB", payload[:STATUS_FIXED_LEN])
+     boot_id, n) = struct.unpack("<IBBBBBBBIIHIHIIB", payload[:STATUS_FIXED_LEN])
     if len(payload) != STATUS_FIXED_LEN + STATUS_LOAN_LEN * n:
         raise ValueError("STATUS length does not match loan count")
     loans = []
@@ -120,16 +120,16 @@ def parse_status(payload: bytes) -> dict:
             "boards_free": boards_free, "cables_free": cables_free,
             "mode": mode, "session_id": session_id, "borrower": borrower, "left_s": left_s,
             "last_session_id": last_session_id, "lost_events": lost_events,
-            "loan_duration_s": loan_duration_s, "loans": loans}
+            "loan_duration_s": loan_duration_s, "boot_id": boot_id, "loans": loans}
 
 
 def parse_event(payload: bytes) -> dict:
     if len(payload) != EVENT_LEN:
-        raise ValueError("EVENT must be 20 bytes")
-    event, bay, kind, late, loan_id, borrower, session_id, t_ms = struct.unpack(
-        "<BBBBIIII", payload)
+        raise ValueError("EVENT must be 28 bytes")
+    event, bay, kind, late, loan_id, borrower, session_id, t_ms, boot_id, deadline_ms = struct.unpack(
+        "<BBBBIIIIII", payload)
     return {"event": event, "bay": bay, "type": kind, "late": late, "loan_id": loan_id,
-            "borrower": borrower, "session_id": session_id, "t_ms": t_ms}
+            "borrower": borrower, "session_id": session_id, "t_ms": t_ms, "boot_id": boot_id, "deadline_ms": deadline_ms}
 
 
 def parse_ack(payload: bytes):

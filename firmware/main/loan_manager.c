@@ -18,6 +18,7 @@ static loan_event_t event_for(loan_event_type_t type, item_id_t item, const loan
     if (loan)
     {
         e.equipment_type = loan->type;
+        e.deadline_us = loan->deadline_us;
         e.loan_id = loan->loan_id;
         e.borrower_id = loan->borrower_id;
         e.was_overdue = now >= loan->deadline_us;

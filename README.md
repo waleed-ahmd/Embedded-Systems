@@ -344,3 +344,12 @@ when a change affects the development workflow.
 ## License
 
 See [LICENSE](LICENSE) for the GNU General Public License, version 3.
+
+### Protocol/database compatibility
+
+The Stage 5 recovery fixes use protocol version 2 with boot IDs in STATUS and
+EVENT. Update and flash firmware together with the host. Existing SQLite databases
+are upgraded in place; legacy boots that cannot be identified retain outstanding
+loans as unknown for manual checking. Early events wait for a matching STATUS,
+and active loan deadlines follow station snapshots rather than the current
+new-loan duration setting.

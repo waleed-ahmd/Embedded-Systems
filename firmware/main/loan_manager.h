@@ -106,6 +106,7 @@ typedef struct
     uint32_t session_id;
     int64_t timestamp_us;
     bool was_overdue;
+    int64_t deadline_us; /* captured before a return clears its loan */
 } loan_event_t;
 
 typedef enum

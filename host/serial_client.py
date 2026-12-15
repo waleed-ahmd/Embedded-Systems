@@ -19,7 +19,7 @@ import threading
 import time
 
 from protocol import ACK, ACK_BUSY, EVENT, STATUS, frame_encode, frame_decode, parse_ack, \
-    parse_event, parse_status, FRAME_MAX_BODY
+    parse_event, parse_status, FRAME_MAX_BODY, VERSION
 
 BAUD = 115200
 RETRIES = 3
@@ -151,6 +151,9 @@ class Link:
             _version, mtype, seq, payload = frame_decode(body)
         except ValueError as err:
             self.stats[str(err)] += 1     # the device's boot log lands here too
+            return
+        if _version != VERSION:
+            self.on_log(f"unsupported protocol version {_version}; expected {VERSION}")
             return
         self.stats["good"] += 1
         self.last_rx = time.time()

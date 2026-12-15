@@ -121,6 +121,8 @@ class Station:
         try:
             for note in self.db.observe_status(s):
                 self._event(self.db.log_note("repair", note))
+            for row in self.db.take_ready_events():
+                self._event(row)
         except Exception as err:          # never let a DB problem stop the serial reader
             self.on_log(f"database: {err}")
         self.hub.publish({"type": "status", "status": self.view(s)})
@@ -142,6 +144,8 @@ class Station:
         self.hub.publish({"type": "log", "text": text})
 
     def _event(self, row):
+        if row is None:
+            return  # buffered until the first STATUS identifies its boot
         self.hub.publish({"type": "event", "event": row})
 
     # ---- views ----

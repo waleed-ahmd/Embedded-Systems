@@ -18,6 +18,7 @@
 #include "proto.h"
 #include "driver/uart.h"
 #include "esp_timer.h"
+#include "esp_random.h"
 #include "esp_log.h"
 
 static const char *TAG = "COMM";
@@ -158,6 +159,8 @@ static void read_uart(const station_queues_t *q)
 void communication_task(void *pvParameters)
 {
     const station_queues_t *q = pvParameters;
+    /* Different boots may reuse loan IDs; never identify them by uptime alone. */
+    const uint32_t boot_id = esp_random();
     station_status_t latest = {0}; /* last snapshot from the controller */
     int64_t last_status_us = 0;
     command_ack_t ack;
@@ -199,7 +202,7 @@ void communication_task(void *pvParameters)
 
         while (xQueueReceive(q->event_queue, &e, 0) == pdTRUE)
         {
-            msg_event(&m, tx_seq++, &e);
+            msg_event(&m, tx_seq++, &e, boot_id);
             send_msg(&m);
         }
 
@@ -210,7 +213,7 @@ void communication_task(void *pvParameters)
         if (latest.sensors_ready && (fresh || due))
         {
             msg_status(&m, tx_seq++, &latest.station, now_us, latest.sensors_ready,
-                       latest.lost_events);
+                       latest.lost_events, boot_id);
             send_msg(&m);
             last_status_us = now_us;
         }

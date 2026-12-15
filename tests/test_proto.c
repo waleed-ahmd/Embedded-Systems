@@ -75,8 +75,8 @@ static void crc_and_cobs(void)
 static void shared_vector(void)
 {
     /* host/test_codec.py checks the same bytes, so both sides agree on the format */
-    const uint8_t want[] = {0x06, 0x01, 0x06, 0x02, 0x01, 0x07, 0x01, 0x01,
-                            0x02, 0x65, 0x01, 0x01, 0x03, 0x5e, 0x61, 0x00};
+    const uint8_t want[] = {0x06, 0x02, 0x06, 0x02, 0x01, 0x07, 0x01, 0x01,
+                            0x02, 0x65, 0x01, 0x01, 0x03, 0xc1, 0x64, 0x00};
     msg_t m = start_checkout(0x0102, 7, 101);
     uint8_t wire[FRAME_MAX_WIRE];
     size_t w = frame_encode(&m, wire);
@@ -197,7 +197,7 @@ static void parse_commands(void)
 
     /* errors */
     m = start_checkout(9, 7, 101);
-    m.version = 2;
+    m.version = PROTO_VERSION + 1;
     assert(proto_parse_command(&m, &cmd) == ACK_BAD_VERSION && cmd.seq == 9);
 
     m = start_checkout(9, 7, 101);
@@ -258,7 +258,7 @@ static void status_and_event(void)
     assert(taken.type == EVENT_CHECKOUT);
 
     msg_t m;
-    msg_status(&m, 5, &s, 3 * SEC, true, 70000);
+    msg_status(&m, 5, &s, 3 * SEC, true, 70000, 0x12345678);
     const uint8_t *p = m.payload;
     assert(m.type == MSG_STATUS && m.seq == 5);
     assert(m.payload_len == STATUS_FIXED_LEN + STATUS_LOAN_LEN);
@@ -272,32 +272,33 @@ static void status_and_event(void)
     assert(get_u16(&p[19]) == 58); /* opened at 1 s for 60 s, now 3 s */
     assert(get_u32(&p[21]) == 1);
     assert(get_u16(&p[25]) == 0xFFFF); /* lost_events saturates */
-    assert(get_u32(&p[27]) == 7200); /* loan length for new loans */
-    assert(p[31] == 1);
-    assert(get_u32(&p[32]) == 1 && get_u32(&p[36]) == 101);
-    assert(p[40] == EQUIPMENT_BOARD && p[41] == 0);
-    assert(get_u32(&p[42]) == 7199);
+    assert(get_u32(&p[27]) == 7200);   /* loan length for new loans */
+    assert(p[35] == 1 && get_u32(&p[31]) == 0x12345678);
+    assert(get_u32(&p[36]) == 1 && get_u32(&p[40]) == 101);
+    assert(p[44] == EQUIPMENT_BOARD && p[45] == 0);
+    assert(get_u32(&p[46]) == 7199);
 
-    msg_event(&m, 6, &taken);
+    msg_event(&m, 6, &taken, 0x12345678);
     assert(m.type == MSG_EVENT && m.seq == 6 && m.payload_len == EVENT_LEN);
     assert(p[0] == EVENT_CHECKOUT && p[1] == ITEM_B01 && p[2] == EQUIPMENT_BOARD && p[3] == 0);
     assert(get_u32(&p[4]) == 1 && get_u32(&p[8]) == 101 && get_u32(&p[12]) == 1);
-    assert(get_u32(&p[16]) == 2000);
+    assert(get_u32(&p[16]) == 2000 && get_u32(&p[20]) == 0x12345678);
+    assert(get_u32(&p[24]) == 7202000);
 
-    msg_event(&m, 7, &started);
+    msg_event(&m, 7, &started, 0x12345678);
     assert(p[0] == EVENT_SESSION_STARTED && p[1] == NO_BAY && p[2] == EQUIPMENT_NONE);
 
     /* idle again: session fields go back to 0 */
     assert(session_finish(&s, 1, 4 * SEC, &e) == RESULT_OK);
-    msg_status(&m, 8, &s, 5 * SEC, true, 0);
+    msg_status(&m, 8, &s, 5 * SEC, true, 0, 0x12345678);
     assert(p[10] == SESSION_IDLE && get_u32(&p[11]) == 0 && get_u16(&p[19]) == 0);
     assert(get_u32(&p[21]) == 1 && get_u16(&p[25]) == 0);
 
     /* Serious faults use an additional flag, without changing STATUS size. */
     station_data_loss(&s);
-    msg_status(&m, 9, &s, 6 * SEC, true, 1);
+    msg_status(&m, 9, &s, 6 * SEC, true, 1, 0x12345678);
     assert(p[7] == (FLAG_SENSORS_READY | FLAG_RECONCILED | FLAG_FAULT | FLAG_DATA_LOSS));
-    assert(m.payload_len == STATUS_FIXED_LEN + STATUS_LOAN_LEN && p[31] == 1);
+    assert(m.payload_len == STATUS_FIXED_LEN + STATUS_LOAN_LEN && p[35] == 1);
     assert(p[8] == 0 && p[9] == 0);
 }
 

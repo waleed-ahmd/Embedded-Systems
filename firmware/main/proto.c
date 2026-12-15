@@ -183,7 +183,7 @@ static uint32_t seconds_left(int64_t deadline_us, int64_t now_us)
 }
 
 void msg_status(msg_t *m, uint16_t seq, const loan_station_t *s, int64_t now_us, bool sensors_ready,
-                uint32_t lost_events)
+                uint32_t lost_events, uint32_t boot_id)
 {
     uint8_t *p = m->payload;
     uint8_t present = 0, attention = 0, pending = 0;
@@ -256,11 +256,12 @@ void msg_status(msg_t *m, uint16_t seq, const loan_station_t *s, int64_t now_us,
         put_u32(&l[10], seconds_left(loan->deadline_us, now_us));
         count++;
     }
-    p[31] = count;
+    put_u32(&p[31], boot_id);
+    p[35] = count;
     m->payload_len = (uint8_t)(STATUS_FIXED_LEN + count * STATUS_LOAN_LEN);
 }
 
-void msg_event(msg_t *m, uint16_t seq, const loan_event_t *e)
+void msg_event(msg_t *m, uint16_t seq, const loan_event_t *e, uint32_t boot_id)
 {
     uint8_t *p = m->payload;
     m->version = PROTO_VERSION;
@@ -274,6 +275,8 @@ void msg_event(msg_t *m, uint16_t seq, const loan_event_t *e)
     put_u32(&p[8], e->borrower_id);
     put_u32(&p[12], e->session_id);
     put_u32(&p[16], (uint32_t)(e->timestamp_us / 1000));
+    put_u32(&p[20], boot_id);
+    put_u32(&p[24], (uint32_t)(e->deadline_us / 1000));
     m->payload_len = EVENT_LEN;
 }
 

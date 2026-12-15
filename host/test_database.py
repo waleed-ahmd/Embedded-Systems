@@ -7,13 +7,14 @@ import database
 from database import LoanDB
 from protocol import session_payload
 
+device_boot = [1]
 clock = [1_000_000.0]                     # fake host clock, so reboot detection is repeatable
 database.time.time = lambda: clock[0]
 
 
 def status(t_ms, loans=(), reconciled=True, mode=0, session_id=0, last_session_id=0,
            duration=30):
-    return {"t_ms": t_ms, "present": 0x3F, "attention": 0, "pending": 0, "sensors_ready": True,
+    return {"boot_id": device_boot[0], "t_ms": t_ms, "present": 0x3F, "attention": 0, "pending": 0, "sensors_ready": True,
             "reconciled": reconciled, "fault": False, "boards_free": 3, "cables_free": 3,
             "mode": mode, "session_id": session_id, "borrower": 0, "left_s": 0,
             "last_session_id": last_session_id, "lost_events": 0, "loan_duration_s": duration,
@@ -23,7 +24,7 @@ def status(t_ms, loans=(), reconciled=True, mode=0, session_id=0, last_session_i
 
 def event(kind, bay=0xFF, equipment=2, loan_id=0, borrower=0, session_id=0, late=0):
     code = {v: k for k, v in database.EVENTS.items()}[kind]
-    return {"event": code, "bay": bay, "type": equipment, "late": late, "loan_id": loan_id,
+    return {"boot_id": device_boot[0], "deadline_ms": 30000, "event": code, "bay": bay, "type": equipment, "late": late, "loan_id": loan_id,
             "borrower": borrower, "session_id": session_id, "t_ms": 0}
 
 
@@ -110,6 +111,7 @@ tick(1)                                   # a normal second later, uptime slight
 assert db.observe_status(status(9900, loans=[(3, 1001, 1, 0)], last_session_id=5)) == []
 first_boot = db.boot_id
 tick(1)
+device_boot[0] += 1
 notes = db.observe_status(status(400, reconciled=False))     # uptime went backwards
 assert db.boot_id != first_boot
 assert notes == ["station restarted: 1 open loan(s) need checking by hand"]
@@ -143,8 +145,95 @@ with tempfile.TemporaryDirectory() as tmp:
 
     tick(86_400)                          # a day later: the station has been up only 2 h,
     db = LoanDB(path)                     # more than before, but far less than a day
+    device_boot[0] += 1
     db.observe_status(status(7_200_000))
     assert db.boot_id != boot
     db.close()
 
 print("database: students, sessions, event-driven loans, recovery and reboots OK")
+
+# ---- review regressions: explicit boots, early events, authoritative deadlines ----
+with tempfile.TemporaryDirectory() as tmp:
+    path = os.path.join(tmp, 'regressions.db')
+    db = LoanDB(path)
+    a = db.add_student('Alice', 'A')
+    b = db.add_student('Bob', 'B')
+    db.observe_status(status(3000, loans=[(1, a['borrower_ref'], 0, 0)]))
+    boot = db.boot_id
+    tick(1)
+    device_boot[0] += 1
+    # Restart + reconciliation can finish before the next observed STATUS.
+    db.observe_status(status(500, loans=[(1, b['borrower_ref'], 0, 0)]))
+    assert db.boot_id != boot
+    assert db.loans('unknown')[0]['borrower_ref'] == a['borrower_ref']
+    assert db.loans('active')[0]['borrower_ref'] == b['borrower_ref']
+    db.close()
+
+    db = LoanDB(path)
+    # The return arrives before this host instance has identified the boot.
+    early_return = event('return', bay=1, equipment=0, loan_id=1,
+                         borrower=b['borrower_ref'], late=1)
+    assert db.record_event(early_return) is None
+    tick(1)
+    db.observe_status(status(1500))
+    returned = db.loans('returned')[0]
+    assert returned['late'] == 1 and returned['return_bay'] == 'B02'
+    assert len(db.take_ready_events()) == 1
+    assert db.take_ready_events() == []
+    db.close()
+
+    db = LoanDB(path)
+    tick(1)
+    # Checkout can also arrive before initial STATUS: no NOT NULL failure.
+    assert db.record_event(event('checkout', bay=0, equipment=0, loan_id=2,
+                                 borrower=b['borrower_ref'])) is None
+    snap = status(2500, loans=[(2, b['borrower_ref'], 0, 0)], duration=60)
+    snap['loans'][0]['left_s'] = 59
+    db.observe_status(snap)
+    active = db.loans('active')[0]
+    from datetime import datetime
+    assert datetime.fromisoformat(active['due_at']).timestamp() == clock[0] + 59
+    assert active['out_bay'] == 'B01'
+    # A changed default never changes the deadline of an already active loan.
+    tick(1)
+    snap['t_ms'] += 1000
+    snap['loan_duration_s'] = 120
+    snap['loans'][0]['left_s'] = 58
+    db.observe_status(snap)
+    assert db.loans('active')[0]['due_at'] == active['due_at']
+    tick(60)
+    snap['t_ms'] += 60000
+    snap['loans'][0].update(left_s=0, overdue=1)
+    db.observe_status(snap)
+    assert db.loans('active')[0]['due_at'] == active['due_at']
+    db.close()
+
+    # Upgrade an existing database; old history is retained for manual review.
+    import sqlite3
+    conn = sqlite3.connect(path)
+    conn.execute('ALTER TABLE boots DROP COLUMN device_boot')
+    conn.commit()
+    conn.close()
+    db = LoanDB(path)
+    assert 'device_boot' in {row[1] for row in db.conn.execute('PRAGMA table_info(boots)')}
+    db.observe_status(snap)
+    assert db.loans('unknown')
+    db.close()
+
+print('database regressions: reused IDs, pre-STATUS events, deadlines and schema migration OK')
+
+# A buffered checkout/return pair is never present in STATUS. Its original
+# deadline must still be correct, even if a different default is reported later.
+db = LoanDB(':memory:')
+e = event('checkout', bay=0, equipment=0, loan_id=1, borrower=1001)
+e.update(t_ms=1000, deadline_ms=31000)
+assert db.record_event(e) is None
+returned = dict(e, event=2, bay=1, t_ms=40000, late=1)
+assert db.record_event(returned) is None
+db.observe_status(status(41000, duration=120))
+row = db.loans('returned')[0]
+assert datetime.fromisoformat(row['due_at']).timestamp() == clock[0] - 10
+assert row['return_bay'] == 'B02' and row['late'] == 1
+assert len(db.take_ready_events()) == 2
+db.close()
+print('database regression: replayed completed loans retain captured deadlines OK')

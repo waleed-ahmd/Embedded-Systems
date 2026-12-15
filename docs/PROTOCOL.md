@@ -15,13 +15,13 @@ wire = COBS( version(1) type(1) seq(2) payload(0..128) crc(2) ) 0x00
 - The CRC is CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF) over version..payload.
   The check value is `"123456789"` → `0x29B1`.
 - Every multi-byte field is little-endian and written byte by byte, never as a C struct.
-- `version` is 1. The station refuses any other version with `ACK_BAD_VERSION`.
+- `version` is 2. The station refuses any other version with `ACK_BAD_VERSION`.
 - Each side numbers its own frames with `seq`. The station uses one counter for
   everything it sends, so a gap in the numbers means frames were lost or the station restarted.
 
 Test vector, checked by both `tests/test_proto.c` and `host/test_codec.py`:
 START_CHECKOUT with seq 0x0102, session 7, borrower 101 is
-`06 01 06 02 01 07 01 01 02 65 01 01 03 5e 61 00`.
+`06 02 06 02 01 07 01 01 02 65 01 01 03 c1 64 00`.
 
 ## Messages
 
@@ -74,7 +74,7 @@ restart and reconcile only when safe. Restarting does not recover lost history.
 | 6 | NOT_AVAILABLE | nothing left to borrow |
 | 7 | MISMATCH | wrong session ID, or a return for a borrower with no loans |
 
-### STATUS (32 bytes + 14 per active loan)
+### STATUS (36 bytes + 14 per active loan)
 
 | Offset | Field | Notes |
 |---|---|---|
@@ -92,10 +92,11 @@ restart and reconcile only when safe. Restarting does not recover lost history.
 | 21 | u32 last_session_id | highest session ID used this boot |
 | 25 | u16 lost_events | dropped events or sensor gaps (stops at 65535) |
 | 27 | u32 loan_duration_s | length given to new loans |
-| 31 | u8 loan_count | n |
-| 32 | n × loan | u32 loan_id, u32 borrower_id, u8 type (0 board, 1 cable), u8 overdue, u32 left_s |
+| 31 | u32 boot_id | random identity for this firmware boot |
+| 35 | u8 loan_count | n |
+| 36 | n × loan | u32 loan_id, u32 borrower_id, u8 type (0 board, 1 cable), u8 overdue, u32 left_s |
 
-### EVENT (20 bytes)
+### EVENT (28 bytes)
 
 | Offset | Field | Notes |
 |---|---|---|
@@ -107,6 +108,8 @@ restart and reconcile only when safe. Restarting does not recover lost history.
 | 8 | u32 borrower_id | |
 | 12 | u32 session_id | |
 | 16 | u32 t_ms | when it happened (station uptime) |
+| 20 | u32 boot_id | same identity as STATUS; loan IDs are scoped to this boot |
+| 24 | u32 deadline_ms | actual loan deadline in station uptime milliseconds; zero for non-loan events |
 
 ## Retries and disconnects
 
@@ -121,3 +124,16 @@ restart and reconcile only when safe. Restarting does not recover lost history.
   every second (our addition; the lab agent doesn't do this).
 - Nothing in the station waits for the host. The comm task is the lowest-priority
   application task, and it only reads its queues with a zero timeout.
+
+## Host database recovery
+
+Version 2 adds boot identities; flash the matching firmware when updating the host.
+Old firmware versions are rejected by the host rather than parsed as version 2.
+Existing databases gain a boot-identity column in place. Loans whose legacy boot
+cannot be identified are retained as unknown for operator review.
+
+Events received before the first matching STATUS are buffered (up to 256), then
+applied before snapshot repair so return bay and lateness are preserved. Checkout and return events carry the captured loan deadline, even if the default
+loan duration has since changed. Active loan deadlines are also corrected from
+per-loan remaining time in STATUS; changing the
+new-loan duration does not extend existing loans.
