@@ -1,5 +1,4 @@
-#ifndef LABDOCK_HARDWARE_H
-#define LABDOCK_HARDWARE_H
+#pragma once
 
 #include <stdbool.h>
 #include "esp_err.h"
@@ -46,4 +45,8 @@ esp_err_t hardware_set_led(station_led_t led, bool enabled);
  */
 equipment_presence_t hardware_read_presence(void);
 
-#endif /* LABDOCK_HARDWARE_H */
+/*
+ * Simulated builds only: set one bay present or empty (host SIM_BAY command).
+ * Returns ESP_ERR_NOT_SUPPORTED with real switches, ESP_ERR_INVALID_ARG for a bad bay.
+ */
+esp_err_t hardware_sim_set(item_id_t bay, bool present);

@@ -278,6 +278,91 @@ static void faults(void)
     assert(s.loans[0].active);
 }
 
+static void clear_fault(void)
+{
+    loan_station_t s = {0};
+    loan_event_t e;
+    for (int i = 0; i < ITEM_COUNT; ++i)
+    {
+        presence(&s, (item_id_t)i, true, 0);
+    }
+    assert(station_clear_fault(&s, 0, &e) == RESULT_NOT_READY && e.type == EVENT_NONE);
+    s = ready();
+    assert(station_clear_fault(&s, 0, &e) == RESULT_OK && e.type == EVENT_NONE);
+
+    /* Taken with no session: refused until the item is back in the holder. */
+    assert(presence(&s, ITEM_B01, false, SEC).type == EVENT_UNEXPECTED_REMOVAL && s.fault);
+    assert(station_clear_fault(&s, 2 * SEC, &e) == RESULT_NOT_READY && s.fault);
+    assert(presence(&s, ITEM_B01, true, 3 * SEC).type == EVENT_UNEXPECTED_RETURN);
+    assert(station_clear_fault(&s, 4 * SEC, &e) == RESULT_OK && e.type == EVENT_FAULT_CLEARED);
+    assert(!s.fault && !s.slots[ITEM_B01].attention_required);
+    assert(station_available(&s, EQUIPMENT_BOARD) == 3);
+
+    /* An active loan and its deadline survive a fault and its clearing. */
+    start(&s, SESSION_CHECKOUT, 1, 101, 5 * SEC);
+    assert(presence(&s, ITEM_B01, false, 6 * SEC).type == EVENT_CHECKOUT);
+    finish(&s, 1, 7 * SEC);
+    int64_t deadline = s.loans[0].deadline_us;
+    assert(presence(&s, ITEM_C02, false, 8 * SEC).type == EVENT_UNEXPECTED_REMOVAL);
+    assert(station_clear_fault(&s, 9 * SEC, &e) == RESULT_NOT_READY);
+    presence(&s, ITEM_C02, true, 10 * SEC);
+    assert(station_clear_fault(&s, 11 * SEC, &e) == RESULT_OK);
+    assert(s.loans[0].active && s.loans[0].borrower_id == 101 && s.loans[0].deadline_us == deadline);
+    assert(station_available(&s, EQUIPMENT_BOARD) == 2);
+
+    /* A board pushed back in during a fault would be counted twice (bay + loan). */
+    station_fault(&s);
+    presence(&s, ITEM_B01, true, 12 * SEC);
+    assert(station_clear_fault(&s, 13 * SEC, &e) == RESULT_NOT_READY);
+    presence(&s, ITEM_B01, false, 14 * SEC);
+    assert(station_clear_fault(&s, 15 * SEC, &e) == RESULT_OK && s.loans[0].active);
+
+    /* A pending return is in its bay but still on loan: counted once, flag kept. */
+    assert(presence(&s, ITEM_B01, true, 16 * SEC).type == EVENT_RETURN_PENDING);
+    station_fault(&s);
+    assert(station_clear_fault(&s, 17 * SEC, &e) == RESULT_OK);
+    assert(s.slots[ITEM_B01].return_pending && s.loans[0].active);
+}
+
+static void data_loss_fault(void)
+{
+    loan_station_t s = ready();
+    loan_event_t e;
+    start(&s, SESSION_CHECKOUT, 1, 101, SEC);
+    presence(&s, ITEM_B01, false, 2 * SEC);
+    finish(&s, 1, 3 * SEC);
+    int64_t deadline = s.loans[0].deadline_us;
+    station_data_loss(&s);
+    assert(s.fault && s.data_loss_fault);
+    /* Inventory balances, but the missing transaction history is not recovered. */
+    assert(station_clear_fault(&s, 4 * SEC, &e) == RESULT_NOT_READY);
+    assert(e.type == EVENT_NONE && s.loans[0].active);
+    assert(s.loans[0].deadline_us == deadline);
+    assert(session_start(&s, SESSION_RETURN, 2, 101, 60, 5 * SEC, &e) == RESULT_NOT_READY);
+    assert(loan_tick(&s.loans[0], deadline).type == EVENT_OVERDUE);
+    station_fault(&s);
+    assert(s.data_loss_fault);
+    s = ready();
+    station_data_loss(&s);
+    assert(station_reconcile(&s, 6 * SEC, &e) == RESULT_NOT_READY);
+    assert(station_clear_fault(&s, 6 * SEC, &e) == RESULT_NOT_READY);
+}
+
+static void loan_duration(void)
+{
+    loan_station_t s = ready();
+    loan_event_t e;
+    assert(station_set_loan_duration(&s, 0) == RESULT_INVALID);
+    assert(station_set_loan_duration(&s, LOAN_DURATION_MAX_S + 1) == RESULT_INVALID);
+    assert(station_set_loan_duration(&s, 30) == RESULT_OK && s.loan_duration_s == 30);
+    start(&s, SESSION_CHECKOUT, 1, 101, SEC);
+    e = station_presence(&s, ITEM_B01, false, 2 * SEC, s.loan_duration_s);
+    assert(e.type == EVENT_CHECKOUT && s.loans[0].deadline_us == 32 * SEC);
+    /* Changing it later leaves the existing deadline alone. */
+    assert(station_set_loan_duration(&s, 600) == RESULT_OK);
+    assert(s.loans[0].deadline_us == 32 * SEC);
+}
+
 int main(void)
 {
     swapped_returns();
@@ -287,7 +372,10 @@ int main(void)
     moved_pending_return();
     multiple_lifted_returns();
     faults();
+    clear_fault();
+    data_loss_fault();
+    loan_duration();
     puts("PASS: six slots, swapped returns, borrower/type isolation, deadlines, FIFO matching, "
-         "expiry, faults");
+         "expiry, faults, clear fault, data-loss latch, loan duration");
     return 0;
 }

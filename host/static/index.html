@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LabDock RT · Equipment desk</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"></span>
+      <div>
+        <div class="brand-name">LabDock RT</div>
+        <div class="brand-sub">Equipment desk</div>
+      </div>
+    </div>
+    <div class="meta">
+      <span id="meta-duration" class="meta-item"></span>
+      <span id="meta-uptime" class="meta-item"></span>
+      <span id="meta-lost" class="meta-item warn" hidden></span>
+      <span id="link-pill" class="pill pill-wait"><span class="dot"></span><span id="link-text">Connecting…</span></span>
+    </div>
+  </header>
+
+  <div id="banners" class="banners" aria-live="polite"></div>
+
+  <main class="grid">
+    <section class="card" aria-labelledby="holder-title">
+      <div class="card-head">
+        <h2 id="holder-title">Holder</h2>
+        <span id="free-counts" class="muted"></span>
+      </div>
+      <div class="bay-row-label">Boards</div>
+      <div class="bays" id="bays-boards"></div>
+      <div class="bay-row-label">Cables</div>
+      <div class="bays" id="bays-cables"></div>
+      <div class="legend">
+        <span><i class="sw sw-in"></i>In bay</span>
+        <span><i class="sw sw-out"></i>On loan</span>
+        <span><i class="sw sw-pending"></i>Return pending</span>
+        <span><i class="sw sw-attn"></i>Check</span>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="desk-title">
+      <div class="card-head"><h2 id="desk-title">Desk</h2></div>
+
+      <div id="session-view" class="session" hidden>
+        <div class="session-kind" id="session-kind"></div>
+        <div class="session-who" id="session-who"></div>
+        <div class="session-timer"><span id="session-left">--</span><small>s left</small></div>
+        <div class="session-bar"><div id="session-bar-fill"></div></div>
+        <p class="session-help" id="session-help"></p>
+        <button id="finish-btn" class="btn btn-primary">Finish session</button>
+      </div>
+
+      <div id="student-view">
+        <label class="field">
+          <span>Find student</span>
+          <input id="student-search" type="search" placeholder="Name or student number" autocomplete="off">
+        </label>
+        <ul id="student-results" class="results"></ul>
+
+        <div id="selected-student" class="selected" hidden>
+          <div>
+            <div class="selected-name" id="selected-name"></div>
+            <div class="muted" id="selected-meta"></div>
+          </div>
+          <p class="hint">Check the student's ID card before you start.</p>
+          <div class="actions">
+            <button id="checkout-btn" class="btn btn-primary">Start checkout</button>
+            <button id="return-btn" class="btn">Start return</button>
+          </div>
+        </div>
+
+        <details class="new-student">
+          <summary>Register a new student</summary>
+          <form id="new-student-form">
+            <label class="field"><span>Full name</span><input name="name" required maxlength="80"></label>
+            <label class="field"><span>Student number</span><input name="student_number" required maxlength="20"></label>
+            <button class="btn" type="submit">Register</button>
+          </form>
+        </details>
+      </div>
+    </section>
+
+    <section class="card wide" aria-labelledby="loans-title">
+      <div class="card-head">
+        <h2 id="loans-title">On loan</h2>
+        <span id="loan-count" class="muted"></span>
+      </div>
+      <table class="table">
+        <thead><tr><th>Student</th><th>Item</th><th>Taken from</th><th>Out since</th><th>Time left</th></tr></thead>
+        <tbody id="loans-body"></tbody>
+      </table>
+      <div id="loans-empty" class="empty">Nothing is out on loan.</div>
+      <div id="unknown-loans"></div>
+    </section>
+
+    <section class="card wide">
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-tab="activity" role="tab">Activity</button>
+        <button class="tab" data-tab="history" role="tab">Loan history</button>
+        <button class="tab" data-tab="settings" role="tab">Settings</button>
+      </div>
+
+      <div class="tab-panel" id="tab-activity">
+        <ol id="events" class="events"></ol>
+      </div>
+
+      <div class="tab-panel" id="tab-history" hidden>
+        <table class="table">
+          <thead><tr><th>Student</th><th>Item</th><th>Out</th><th>Back</th><th>Result</th></tr></thead>
+          <tbody id="history-body"></tbody>
+        </table>
+      </div>
+
+      <div class="tab-panel" id="tab-settings" hidden>
+        <div class="setting">
+          <h3>Loan length</h3>
+          <p class="muted">Applies to loans started from now on. Loans already out keep their due time.
+            The station goes back to its built-in default when it restarts.</p>
+          <form id="duration-form" class="inline-form">
+            <input id="duration-input" type="number" min="1" max="86400" required>
+            <span>seconds</span>
+            <button class="btn" type="submit">Set</button>
+            <span class="presets">
+              <button type="button" class="chip" data-seconds="30">30 s</button>
+              <button type="button" class="chip" data-seconds="120">2 min</button>
+              <button type="button" class="chip" data-seconds="3600">1 h</button>
+              <button type="button" class="chip" data-seconds="7200">2 h</button>
+            </span>
+          </form>
+        </div>
+        <div class="setting">
+          <h3>Station</h3>
+          <p class="muted">Reconcile when the station has just started or after an outage: every item
+            must be in the holder and your records checked.</p>
+          <button id="reconcile-btn" class="btn">Reconcile station</button>
+        </div>
+        <div class="setting">
+          <h3>Simulator</h3>
+          <p class="muted">Only for firmware built with simulated switches. Click a bay to lift or replace its item.</p>
+          <div id="sim-bays" class="sim-bays"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

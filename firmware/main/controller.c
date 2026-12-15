@@ -9,7 +9,7 @@ static void emit(const station_queues_t *q, station_status_t *s, loan_event_t e)
     if (e.type != EVENT_NONE && xQueueSend(q->event_queue, &e, 0) != pdTRUE)
     {
         ++s->lost_events;
-        station_fault(&s->station);
+        station_data_loss(&s->station);
     }
 }
 
@@ -47,6 +47,7 @@ void controller_task(void *pvParameters)
 {
     const station_queues_t *q = pvParameters;
     station_status_t s = {0};
+    s.station.loan_duration_s = DEFAULT_LOAN_DURATION_S; /* until the host sets another */
     sensor_event_t reading;
     station_command_t cmd;
     publish(q, &s);
@@ -58,7 +59,7 @@ void controller_task(void *pvParameters)
         {
             if (reading.sequence != s.sensor_sequence + 1U)
             {
-                station_fault(&s.station);
+                station_data_loss(&s.station);
                 ++s.lost_events;
             }
             for (int pass = 0; pass < 2; ++pass)
@@ -76,11 +77,11 @@ void controller_task(void *pvParameters)
                         s.station.slots[i].present != reading.presence.present[i] &&
                         !uxQueueSpacesAvailable(q->event_queue))
                     {
-                        station_fault(&s.station);
+                        station_data_loss(&s.station);
                     }
                     emit(q, &s,
                          station_presence(&s.station, (item_id_t)i, reading.presence.present[i],
-                                          reading.timestamp_us, DEFAULT_LOAN_DURATION_S));
+                                          reading.timestamp_us, s.station.loan_duration_s));
                 }
             }
             s.sensor_sequence = reading.sequence;
@@ -139,6 +140,14 @@ void controller_task(void *pvParameters)
             else if (cmd.type == COMMAND_FINISH_SESSION)
             {
                 result = session_finish(&s.station, cmd.session_id, now, &e);
+            }
+            else if (cmd.type == COMMAND_SET_LOAN_DURATION)
+            {
+                result = station_set_loan_duration(&s.station, cmd.duration_s);
+            }
+            else if (cmd.type == COMMAND_CLEAR_FAULT)
+            {
+                result = station_clear_fault(&s.station, now, &e);
             }
             emit(q, &s, e);
             command_ack_t ack = {cmd.command_id, result};

@@ -1,5 +1,4 @@
-#ifndef LABDOCK_CONFIG_H
-#define LABDOCK_CONFIG_H
+#pragma once
 
 #include "driver/gpio.h"
 
@@ -37,11 +36,9 @@
  * Timing Configuration
  * ========================================================= */
 
-#define SIMULATION_PERIOD_MS 2000U
 #define SENSOR_DEBOUNCE_MS 30U
 #define CONTROL_DEADLINE_MS 100U
-/* Test-only automatic sessions; disable for real student use. */
-#define DEMO_AUTO_CHECKOUT 1
+/* Test-only 3 s loans so overdue shows quickly; disable for real student use. */
 #define DEMO_SHORT_LOANS 1
 #define STANDARD_LOAN_DURATION_S (2U * 60U * 60U)
 #if DEMO_SHORT_LOANS
@@ -83,6 +80,15 @@
 
 #define CONTROL_WAIT_MS 20U
 #define SENSOR_RECHECK_MS 10U
-#define COMM_WAIT_MS 100U
+#define COMM_WAIT_MS 20U /* longest wait for UART bytes: bounds ACK latency */
 
-#endif /* LABDOCK_CONFIG_H */
+/* =========================================================
+ * Host Protocol Configuration
+ * ========================================================= */
+
+/* UART_NUM_0 is the FireBeetle's USB port (driver/uart.h, included by communication.c
+ * so the native controller test doesn't need a uart stub). */
+#define PROTO_UART UART_NUM_0
+#define PROTO_BAUD 115200
+#define UART_RX_BUFFER_SIZE 1024U
+#define STATUS_PERIOD_MS 1000U /* heartbeat: a host that connects gets a snapshot within 1 s */

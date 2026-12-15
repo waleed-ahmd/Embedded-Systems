@@ -79,7 +79,7 @@ void app_main(void)
 {
     ESP_LOGI(TAG, "================================");
     ESP_LOGI(TAG, "LabDock RT");
-    ESP_LOGI(TAG, "Stage 3.2 - Six bays and borrower return sessions");
+    ESP_LOGI(TAG, "Stage 4 - USB serial protocol");
     ESP_LOGI(TAG, "================================");
 
     ESP_ERROR_CHECK(hardware_init());
