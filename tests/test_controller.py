@@ -35,6 +35,18 @@ typedef int esp_err_t;
 #define ESP_OK 0
 #define ESP_ERROR_CHECK(value) assert((value) == ESP_OK)
 """,
+    "freertos/task.h": """
+#pragma once
+#include "FreeRTOS.h"
+typedef void *TaskHandle_t;
+""",
+    "esp_task_wdt.h": """
+#pragma once
+#include <stddef.h>
+#include "esp_err.h"
+esp_err_t esp_task_wdt_add(void *task);
+esp_err_t esp_task_wdt_reset(void);
+""",
     "esp_timer.h": """
 #pragma once
 #include <stdint.h>
@@ -57,6 +69,29 @@ static station_queues_t queues = {
 };
 static station_status_t latest;
 static unsigned overdue_count, return_count;
+static uint32_t measured_edges;
+static uint32_t events_queued;
+
+esp_err_t esp_task_wdt_add(void *task)
+{
+    (void)task;
+    return ESP_OK;
+}
+
+esp_err_t esp_task_wdt_reset(void)
+{
+    return ESP_OK;
+}
+
+void diag_hang_point(int index)
+{
+    (void)index;
+}
+
+void diag_output_done(uint32_t edge_us)
+{
+    measured_edges += edge_us != 0;
+}
 
 int64_t esp_timer_get_time(void)
 {
@@ -105,6 +140,7 @@ BaseType_t xQueueSend(QueueHandle_t queue, const void *value, TickType_t wait)
     if (queue == queues.event_queue)
     {
         const loan_event_t *event = value;
+        assert(event->number == ++events_queued); /* consecutive from 1 */
         overdue_count += event->type == EVENT_OVERDUE;
         if (event->type == EVENT_RETURN)
         {
@@ -162,6 +198,7 @@ BaseType_t xQueueReceive(QueueHandle_t queue, void *value, TickType_t wait)
         reading.sequence = step == 0 ? 1 : step == 2 ? 2 : step == 4 ? 3 : 4;
         reading.timestamp_us = step == 5 ? 4500000LL : step * 1000000LL;
 #endif
+        reading.edge_us = step == 5 ? 1U : 0U;
         memcpy(value, &reading, sizeof(reading));
         return pdTRUE;
     }
@@ -196,11 +233,13 @@ int main(void)
     {
         controller_task(&queues);
     }
+    assert(events_queued > 0 && latest.event_number == events_queued);
+    assert(measured_edges == 1); /* each timed reading is reported exactly once */
 #ifdef MOVE_PENDING_TEST
     assert(return_count == 1);
     assert(!latest.station.slots[ITEM_B02].return_pending);
     assert(!latest.station.return_retries[EQUIPMENT_BOARD]);
-    assert(station_available(&latest.station, EQUIPMENT_BOARD) == 2);
+    assert(station_available(&latest.station, EQUIPMENT_BOARD) == 1);
     assert(latest.station.loans[1].active && latest.station.loans[1].borrower_id == 102);
     puts("PASS: controller handles pending return moved to lower-numbered bay in one snapshot");
 #else

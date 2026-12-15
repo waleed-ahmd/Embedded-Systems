@@ -183,7 +183,7 @@ static uint32_t seconds_left(int64_t deadline_us, int64_t now_us)
 }
 
 void msg_status(msg_t *m, uint16_t seq, const loan_station_t *s, int64_t now_us, bool sensors_ready,
-                uint32_t lost_events, uint32_t boot_id)
+                uint32_t lost_events, const history_t *history)
 {
     uint8_t *p = m->payload;
     uint8_t present = 0, attention = 0, pending = 0;
@@ -216,6 +216,7 @@ void msg_status(msg_t *m, uint16_t seq, const loan_station_t *s, int64_t now_us,
     {
         flags |= FLAG_FAULT;
     }
+
     if (s->data_loss_fault)
     {
         flags |= FLAG_DATA_LOSS;
@@ -256,8 +257,11 @@ void msg_status(msg_t *m, uint16_t seq, const loan_station_t *s, int64_t now_us,
         put_u32(&l[10], seconds_left(loan->deadline_us, now_us));
         count++;
     }
-    put_u32(&p[31], boot_id);
-    p[35] = count;
+    put_u32(&p[31], history->boot_id);
+    put_u32(&p[35], history->first_event);
+    put_u32(&p[39], history->newest_event);
+    p[43] = history->reset_reason;
+    p[44] = count;
     m->payload_len = (uint8_t)(STATUS_FIXED_LEN + count * STATUS_LOAN_LEN);
 }
 
@@ -275,9 +279,33 @@ void msg_event(msg_t *m, uint16_t seq, const loan_event_t *e, uint32_t boot_id)
     put_u32(&p[8], e->borrower_id);
     put_u32(&p[12], e->session_id);
     put_u32(&p[16], (uint32_t)(e->timestamp_us / 1000));
-    put_u32(&p[20], boot_id);
-    put_u32(&p[24], (uint32_t)(e->deadline_us / 1000));
+    put_u32(&p[20], e->number);
+    put_u32(&p[24], boot_id);
+    put_u32(&p[28], (uint32_t)(e->deadline_us / 1000));
     m->payload_len = EVENT_LEN;
+}
+
+void msg_diag(msg_t *m, uint16_t seq, const diag_t *d)
+{
+    uint8_t *p = m->payload;
+    m->version = PROTO_VERSION;
+    m->type = MSG_DIAG;
+    m->seq = seq;
+    put_u32(&p[0], d->latency_last_us);
+    put_u32(&p[4], d->latency_max_us);
+    put_u32(&p[8], d->latency_samples);
+    put_u32(&p[12], d->latency_misses);
+    for (int i = 0; i < DIAG_STACK_COUNT; i++)
+    {
+        put_u16(&p[16 + 2 * i], d->stack_free[i]);
+    }
+    for (int i = 0; i < DIAG_TASK_COUNT; i++)
+    {
+        put_u16(&p[24 + 2 * i], d->cpu_permille[i]);
+    }
+    p[36] = d->load_on;
+    p[37] = d->reset_reason;
+    m->payload_len = DIAG_LEN;
 }
 
 uint8_t proto_parse_command(const msg_t *m, proto_cmd_t *cmd)
@@ -294,7 +322,29 @@ uint8_t proto_parse_command(const msg_t *m, proto_cmd_t *cmd)
     case MSG_GET_STATUS:
     case MSG_RECONCILE:
     case MSG_CLEAR_FAULT:
+    case MSG_GET_DIAG:
         return m->payload_len == 0 ? ACK_OK : ACK_BAD_VALUE;
+    case MSG_GET_EVENTS:
+        if (m->payload_len != 4)
+        {
+            return ACK_BAD_VALUE;
+        }
+        cmd->after_event = get_u32(&p[0]);
+        return ACK_OK;
+    case MSG_TEST_HANG:
+        if (m->payload_len != 1 || p[0] > DIAG_TASK_COMM)
+        {
+            return ACK_BAD_VALUE;
+        }
+        cmd->task = p[0];
+        return ACK_OK;
+    case MSG_SET_LOAD:
+        if (m->payload_len != 1 || p[0] > 1)
+        {
+            return ACK_BAD_VALUE;
+        }
+        cmd->load_on = p[0] == 1;
+        return ACK_OK;
     case MSG_SET_LOAN_DURATION:
         if (m->payload_len != 4)
         {

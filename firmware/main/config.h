@@ -13,12 +13,10 @@
 
 #define B01_SWITCH_GPIO GPIO_NUM_25
 #define B02_SWITCH_GPIO GPIO_NUM_26
-#define B03_SWITCH_GPIO GPIO_NUM_27
 #define C01_SWITCH_GPIO GPIO_NUM_13
 #define C02_SWITCH_GPIO GPIO_NUM_16
-#define C03_SWITCH_GPIO GPIO_NUM_17
 
-/* Reserved for future timing measurements. */
+/* High from a switch edge until the outputs are updated: probe with a logic analyser. */
 #define TIMING_GPIO GPIO_NUM_23
 
 /* Enable only the hardware currently available. */
@@ -55,6 +53,19 @@
 #define SENSOR_TASK_PRIORITY 8
 #define CONTROL_TASK_PRIORITY 6
 #define COMM_TASK_PRIORITY 4
+/* Overload test only: below every station task, above idle. */
+#define LOAD_TASK_PRIORITY 2
+#define LOAD_BURST_MS 90U /* busy time between one-tick pauses, about 90 % of a core */
+
+/* Real-time work on core 1, the host link on core 0. */
+#define REALTIME_CORE 1
+#define COMM_CORE 0
+
+/* 1 allows the host to hang a task on purpose, to demonstrate watchdog recovery. */
+#define FAULT_INJECTION 1
+
+/* A station task that stops feeding the watchdog for this long resets the chip. */
+#define WATCHDOG_TIMEOUT_MS 3000U
 
 /* =========================================================
  * Task Stack Configuration (bytes in ESP-IDF)
@@ -63,6 +74,7 @@
 #define SENSOR_TASK_STACK_SIZE 4096U
 #define CONTROL_TASK_STACK_SIZE 4096U
 #define COMM_TASK_STACK_SIZE 4096U
+#define LOAD_TASK_STACK_SIZE 2048U
 
 /* =========================================================
  * Queue Configuration

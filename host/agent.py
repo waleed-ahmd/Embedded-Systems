@@ -9,7 +9,7 @@ LabDock RT host agent: command line client for the loan station over USB serial.
     python3 host/agent.py /dev/ttyUSB0 --corrupt 0.05    flip bits in 5% of the frames we send
 
 Type at the prompt:   status                 bays, loans and the open session
-                      reconcile              operator confirms all six bays are full
+                      reconcile              operator confirms all four bays are full
                       checkout <borrower>    open a checkout session
                       return <borrower>      open a return session
                       finish                 close the open session
@@ -24,7 +24,7 @@ The device keeps working without us.
 """
 import argparse, struct, sys, time
 
-from protocol import (ACK_OK, BAYS, CLEAR_FAULT, EQUIPMENT, EVENTS, FINISH_SESSION, GET_STATUS,
+from protocol import (ACK_OK, BAYS, CLEAR_FAULT, GET_DIAG, SET_LOAD, diag_text, GET_EVENTS, TEST_HANG, events_payload, EQUIPMENT, EVENTS, FINISH_SESSION, GET_STATUS,
                       MODES, RECONCILE, SET_LOAN_DURATION, SIM_BAY, START_CHECKOUT, START_RETURN,
                       ack_text as protocol_ack_text, finish_payload, loan_duration_payload,
                       parse_bay, session_payload, sim_bay_payload)
@@ -142,7 +142,7 @@ def demo(link):
     """The old firmware demo, now run from the host: 101 and 102 each take a board and
     a cable, then hand them back into each other's bays."""
     if not command(link, RECONCILE) or not wait_for(lambda: link.status["reconciled"], 2):
-        print("demo: reconcile failed (all six bays full, no loans, no session?)")
+        print("demo: reconcile failed (all four bays full, no loans, no session?)")
         return
     steps = [(START_CHECKOUT, 101, ["B01", "C01"], 2),
              (START_CHECKOUT, 102, ["B02", "C02"], 2),
@@ -156,7 +156,9 @@ def demo(link):
 
 
 HELP = ("commands: status, reconcile, checkout <borrower>, return <borrower>, finish,\n"
-        "          duration <seconds>, clearfault, sim <bay> in|out, demo, stats, help, quit")
+        "          duration <seconds>, clearfault, sim <bay> in|out, demo, stats,\n"
+        "          diag, load on|off,\n"
+        "          events [after], hang sensor|controller|comm, help, quit")
 
 
 def handle(link, words):
@@ -177,6 +179,16 @@ def handle(link, words):
         print(" ".join(f"{k}={v}" for k, v in link.stats.items()))
     elif cmd == "sim" and len(words) == 3 and words[2] in ("in", "out"):
         command(link, SIM_BAY, sim_bay_payload(parse_bay(words[1]), words[2] == "in"))
+    elif cmd == "diag":
+        if command(link, GET_DIAG):
+            print(diag_text(link.diag))
+    elif cmd == "load" and len(words) == 2 and words[1] in ("on", "off"):
+        command(link, SET_LOAD, bytes([words[1] == "on"]))
+    elif cmd == "events" and len(words) <= 2:
+        # the station replays up to 16; they print as they arrive
+        command(link, GET_EVENTS, events_payload(int(words[1]) if len(words) == 2 else 0))
+    elif cmd == "hang" and len(words) == 2 and words[1] in ("sensor", "controller", "comm"):
+        command(link, TEST_HANG, bytes([("sensor", "controller", "comm").index(words[1])]))
     elif cmd == "help":
         print(HELP)
     elif link.status is None:

@@ -1,17 +1,18 @@
 #include "hardware.h"
 #include "config.h"
+#include "diagnostics.h"
 
 #include <stdatomic.h>
 #include "driver/gpio.h"
 #include "esp_log.h"
 
-const gpio_num_t switch_pins[ITEM_COUNT] = {B01_SWITCH_GPIO, B02_SWITCH_GPIO, B03_SWITCH_GPIO,
-                                            C01_SWITCH_GPIO, C02_SWITCH_GPIO, C03_SWITCH_GPIO};
+const gpio_num_t switch_pins[ITEM_COUNT] = {B01_SWITCH_GPIO, B02_SWITCH_GPIO, C01_SWITCH_GPIO,
+                                            C02_SWITCH_GPIO};
 
 static const char *TAG = "HARDWARE";
 
 #if SIMULATE_SENSORS
-/* Bit i = bay i present, all six at boot. Written by the communication task (SIM_BAY)
+/* Bit i = bay i present, all four at boot. Written by the communication task (SIM_BAY)
  * and read by the sensor task, so atomic. */
 static atomic_uint sim_mask = (1u << ITEM_COUNT) - 1u;
 #endif
@@ -153,6 +154,10 @@ esp_err_t hardware_sim_set(item_id_t bay, bool present)
     if ((unsigned)bay >= ITEM_COUNT)
     {
         return ESP_ERR_INVALID_ARG;
+    }
+    if (((atomic_load(&sim_mask) >> bay) & 1u) != (unsigned)present)
+    {
+        diag_edge_mark(); /* stands in for the switch interrupt */
     }
     if (present)
     {

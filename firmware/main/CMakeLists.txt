@@ -7,6 +7,8 @@ idf_component_register(
         "communication.c"
         "loan_manager.c"
         "proto.c"
+        "diagnostics.c"
+        "event_buffer.c"
 
     INCLUDE_DIRS
         "."
@@ -17,4 +19,5 @@ idf_component_register(
         freertos
         log
         esp_timer
+        esp_hw_support
 )

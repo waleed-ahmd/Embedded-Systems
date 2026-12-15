@@ -10,13 +10,16 @@ run without hardware.
 """
 import struct
 
-VERSION = 2
+VERSION = 3
 
 # message types
 STATUS, EVENT, ACK = 0x01, 0x02, 0x03
 GET_STATUS, RECONCILE, START_CHECKOUT = 0x04, 0x05, 0x06
 START_RETURN, FINISH_SESSION, SIM_BAY = 0x07, 0x08, 0x09
 SET_LOAN_DURATION, CLEAR_FAULT = 0x0A, 0x0B
+GET_DIAG, SET_LOAD, DIAG = 0x0C, 0x0D, 0x0E
+GET_EVENTS, TEST_HANG = 0x0F, 0x10
+EVENT_REPLAY_BATCH = 16             # most events one GET_EVENTS returns (proto.h)
 
 # ACK status
 ACK_OK, ACK_BAD_VERSION, ACK_BAD_TYPE, ACK_BAD_VALUE = 0, 1, 2, 3
@@ -24,7 +27,8 @@ ACK_BUSY, ACK_NOT_READY, ACK_NOT_AVAILABLE, ACK_MISMATCH = 4, 5, 6, 7
 ACK_TEXT = {0: "OK", 1: "bad version", 2: "bad type", 3: "bad value", 4: "busy",
             5: "not ready", 6: "not available", 7: "mismatch"}
 
-BAYS = ["B01", "B02", "B03", "C01", "C02", "C03"]
+BAYS = ["B01", "B02", "C01", "C02"]
+BOARD_BAYS = 2                      # boards come first, the rest are cables
 EQUIPMENT = {0: "board", 1: "cable"}
 MODES = ["idle", "checkout", "return"]
 EVENTS = {1: "checkout", 2: "return", 3: "overdue", 4: "unexpected_removal",
@@ -34,8 +38,7 @@ EVENTS = {1: "checkout", 2: "return", 3: "overdue", 4: "unexpected_removal",
 NO_BAY = 0xFF
 
 LOAN_DURATION_MIN_S, LOAN_DURATION_MAX_S = 1, 86400
-STATUS_FIXED_LEN, STATUS_LOAN_LEN, EVENT_LEN = 36, 14, 28
-# Match proto.h: header, maximum payload, CRC and COBS (excluding delimiter).
+STATUS_FIXED_LEN, STATUS_LOAN_LEN, EVENT_LEN = 45, 14, 32
 FRAME_MAX_RAW = 4 + 128 + 2
 FRAME_MAX_BODY = FRAME_MAX_RAW + FRAME_MAX_RAW // 254 + 1
 
@@ -100,12 +103,13 @@ def frame_decode(body: bytes):
 # ---- station -> host messages ----
 
 def parse_status(payload: bytes) -> dict:
-    """STATUS payload: 36 fixed bytes, then 14 bytes per active loan."""
+    """STATUS payload: 45 fixed bytes, then 14 bytes per active loan."""
     if len(payload) < STATUS_FIXED_LEN:
         raise ValueError("short STATUS")
     (t_ms, present, attention, pending, flags, boards_free, cables_free, mode,
      session_id, borrower, left_s, last_session_id, lost_events, loan_duration_s,
-     boot_id, n) = struct.unpack("<IBBBBBBBIIHIHIIB", payload[:STATUS_FIXED_LEN])
+     boot_id, first_event, newest_event, reason,
+     n) = struct.unpack("<IBBBBBBBIIHIHIIIIBB", payload[:STATUS_FIXED_LEN])
     if len(payload) != STATUS_FIXED_LEN + STATUS_LOAN_LEN * n:
         raise ValueError("STATUS length does not match loan count")
     loans = []
@@ -116,20 +120,22 @@ def parse_status(payload: bytes) -> dict:
                       "overdue": overdue, "left_s": loan_left_s})
     return {"t_ms": t_ms, "present": present, "attention": attention, "pending": pending,
             "sensors_ready": bool(flags & 1), "reconciled": bool(flags & 2),
-            "fault": bool(flags & 4), "data_loss_fault": bool(flags & 8),
-            "boards_free": boards_free, "cables_free": cables_free,
+            "fault": bool(flags & 4), "data_loss_fault": bool(flags & 8), "boards_free": boards_free, "cables_free": cables_free,
             "mode": mode, "session_id": session_id, "borrower": borrower, "left_s": left_s,
             "last_session_id": last_session_id, "lost_events": lost_events,
-            "loan_duration_s": loan_duration_s, "boot_id": boot_id, "loans": loans}
+            "loan_duration_s": loan_duration_s, "boot_id": boot_id, "first_event": first_event,
+            "newest_event": newest_event,
+            "reset_reason": RESET_REASONS.get(reason, str(reason)), "loans": loans}
 
 
 def parse_event(payload: bytes) -> dict:
     if len(payload) != EVENT_LEN:
-        raise ValueError("EVENT must be 28 bytes")
-    event, bay, kind, late, loan_id, borrower, session_id, t_ms, boot_id, deadline_ms = struct.unpack(
-        "<BBBBIIIIII", payload)
+        raise ValueError("EVENT must be 32 bytes")
+    event, bay, kind, late, loan_id, borrower, session_id, t_ms, number, boot_id, deadline_ms = struct.unpack(
+        "<BBBBIIIIIII", payload)
     return {"event": event, "bay": bay, "type": kind, "late": late, "loan_id": loan_id,
-            "borrower": borrower, "session_id": session_id, "t_ms": t_ms, "boot_id": boot_id, "deadline_ms": deadline_ms}
+            "borrower": borrower, "session_id": session_id, "t_ms": t_ms,
+            "number": number, "boot_id": boot_id, "deadline_ms": deadline_ms}
 
 
 def parse_ack(payload: bytes):
@@ -158,18 +164,47 @@ def loan_duration_payload(seconds: int) -> bytes:
     return struct.pack("<I", seconds)
 
 
+DIAG_TASKS = ["sensor", "controller", "comm", "load", "idle0", "idle1"]
+RESET_REASONS = {1: "power-on", 3: "software", 4: "panic", 5: "interrupt watchdog",
+                 6: "task watchdog", 7: "other watchdog", 9: "brown-out"}
+
+
+def parse_diag(p: bytes) -> dict:
+    v = struct.unpack("<IIII4H6HBB", p)
+    return {"latency_last_us": v[0], "latency_max_us": v[1], "samples": v[2], "misses": v[3],
+            "stack_free": dict(zip(DIAG_TASKS, v[4:8])),
+            "cpu_percent": {name: x / 10 for name, x in zip(DIAG_TASKS, v[8:14])},
+            "load_on": bool(v[14]), "reset_reason": RESET_REASONS.get(v[15], str(v[15]))}
+
+
+def diag_text(d: dict) -> str:
+    lines = [f"switch-to-output: last {d['latency_last_us'] / 1000:.1f} ms, "
+             f"max {d['latency_max_us'] / 1000:.1f} ms, {d['samples']} samples, "
+             f"{d['misses']} over the deadline",
+             f"load task {'ON' if d['load_on'] else 'off'}, last reset: {d['reset_reason']}",
+             f"{'task':<12}{'CPU %':>7}{'free stack':>12}"]
+    for name in DIAG_TASKS:
+        lines.append(f"{name:<12}{d['cpu_percent'][name]:>7.1f}{d['stack_free'].get(name, ''):>12}")
+    return "\n".join(lines)
+
+
+def events_payload(after: int) -> bytes:
+    """GET_EVENTS: replay what follows event number `after`."""
+    return struct.pack("<I", after)
+
+
 # ---- names ----
 
 def parse_bay(text: str) -> int:
-    """B01, b1, C02, c2 ... -> bay index 0..5 (boards first, like item_id_t)."""
+    """B01, b1, C02, c2 ... -> bay index 0..3 (boards first, like item_id_t)."""
     kind, number = text[:1].upper(), int(text[1:])
-    if kind not in ("B", "C") or not 1 <= number <= 3:
+    if kind not in ("B", "C") or not 1 <= number <= BOARD_BAYS:
         raise ValueError(f"unknown bay {text}")
-    return (0 if kind == "B" else 3) + number - 1
+    return (0 if kind == "B" else BOARD_BAYS) + number - 1
 
 
 def bay_name(bay: int):
-    """Bay index -> "B01".."C03", or None for events without a bay."""
+    """Bay index -> "B01".."C02", or None for events without a bay."""
     return BAYS[bay] if 0 <= bay < len(BAYS) else None
 
 

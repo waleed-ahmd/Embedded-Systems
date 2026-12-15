@@ -15,17 +15,17 @@ wire = COBS( version(1) type(1) seq(2) payload(0..128) crc(2) ) 0x00
 - The CRC is CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF) over version..payload.
   The check value is `"123456789"` → `0x29B1`.
 - Every multi-byte field is little-endian and written byte by byte, never as a C struct.
-- `version` is 2. The station refuses any other version with `ACK_BAD_VERSION`.
+- `version` is 3. The station refuses any other version with `ACK_BAD_VERSION`.
 - Each side numbers its own frames with `seq`. The station uses one counter for
   everything it sends, so a gap in the numbers means frames were lost or the station restarted.
 
 Test vector, checked by both `tests/test_proto.c` and `host/test_codec.py`:
 START_CHECKOUT with seq 0x0102, session 7, borrower 101 is
-`06 02 06 02 01 07 01 01 02 65 01 01 03 c1 64 00`.
+`06 03 06 02 01 07 01 01 02 65 01 01 03 b4 67 00`.
 
 ## Messages
 
-Bays are numbered 0–5: B01, B02, B03, C01, C02, C03.
+Bays are numbered 0–3: B01, B02, C01, C02.
 
 | Type | Name | Direction | Payload | ACK? |
 |---|---|---|---|---|
@@ -51,15 +51,11 @@ are already out keep their deadline. The value starts at the firmware default
 
 `CLEAR_FAULT` is sent after the operator has physically checked the holder. The
 station clears the fault and the attention flags only if every item is accounted
-for: for each type, items in a bay plus items on an active loan must equal 3 (a
+for: for each type, items in a bay plus items on an active loan must equal 2 (a
 pending return counts once, as its loan). If not, it answers `NOT_READY` and the
 operator must put the holder right first (put a taken item back, or take out an
 item that was pushed in without a return session). Active loans, deadlines and
 pending returns are never changed. A station with no fault answers `OK`.
-A sensor sequence gap or event queue data-loss fault stays latched for the
-current boot: neither `CLEAR_FAULT` nor `RECONCILE` can clear it. Keep the
-station out of service, preserve and verify outstanding loan records, then
-restart and reconcile only when safe. Restarting does not recover lost history.
 
 ### ACK status
 
@@ -74,7 +70,7 @@ restart and reconcile only when safe. Restarting does not recover lost history.
 | 6 | NOT_AVAILABLE | nothing left to borrow |
 | 7 | MISMATCH | wrong session ID, or a return for a borrower with no loans |
 
-### STATUS (36 bytes + 14 per active loan)
+### STATUS (45 bytes + 14 per active loan)
 
 | Offset | Field | Notes |
 |---|---|---|
@@ -92,24 +88,49 @@ restart and reconcile only when safe. Restarting does not recover lost history.
 | 21 | u32 last_session_id | highest session ID used this boot |
 | 25 | u16 lost_events | dropped events or sensor gaps (stops at 65535) |
 | 27 | u32 loan_duration_s | length given to new loans |
-| 31 | u32 boot_id | random identity for this firmware boot |
-| 35 | u8 loan_count | n |
-| 36 | n × loan | u32 loan_id, u32 borrower_id, u8 type (0 board, 1 cable), u8 overdue, u32 left_s |
+| 31 | u32 boot_id | random per boot |
+| 35 | u32 first_event | oldest event number still buffered, 0 if none |
+| 39 | u32 newest_event | number of events this snapshot reflects |
+| 43 | u8 reset_reason | `esp_reset_reason_t` of the last boot |
+| 44 | u8 loan_count | n |
+| 45 | n × loan | u32 loan_id, u32 borrower_id, u8 type (0 board, 1 cable), u8 overdue, u32 left_s |
 
-### EVENT (28 bytes)
+### EVENT (32 bytes)
 
 | Offset | Field | Notes |
 |---|---|---|
 | 0 | u8 event | 1 checkout, 2 return, 3 overdue, 4 unexpected removal, 5 unexpected return, 6 reconciled, 7 session started, 8 session finished, 9 session expired, 10 return pending, 11 fault cleared |
-| 1 | u8 bay | 0–5, or 0xFF for events without a bay |
+| 1 | u8 bay | 0–3, or 0xFF for events without a bay |
 | 2 | u8 equipment | 0 board, 1 cable, 2 none |
 | 3 | u8 late | 1 if the loan was overdue when it ended |
 | 4 | u32 loan_id | |
 | 8 | u32 borrower_id | |
 | 12 | u32 session_id | |
 | 16 | u32 t_ms | when it happened (station uptime) |
-| 20 | u32 boot_id | same identity as STATUS; loan IDs are scoped to this boot |
-| 24 | u32 deadline_ms | actual loan deadline in station uptime milliseconds; zero for non-loan events |
+| 20 | u32 number | 1, 2, 3... since boot |
+| 24 | u32 boot_id | the boot the number belongs to |
+| 28 | u32 deadline_ms | captured loan deadline in station uptime milliseconds; zero for non-loan events |
+
+## Event history
+
+The station keeps its last 128 events in RAM. The host applies events strictly in
+number order, once each, and remembers the last number per `boot_id`.
+
+| Type | Name | Direction | Payload |
+| --- | --- | --- | --- |
+| 0x0F | GET_EVENTS | host to station | u32 after: replay up to 16 events numbered after this, then ACK |
+| 0x10 | TEST_HANG | host to station | u8 task (0 sensor, 1 controller, 2 comm): watchdog test |
+
+- **Catching up:** when STATUS reports a `newest_event` above the host's last one,
+  the host sends GET_EVENTS, and asks again after each full batch. Nothing is
+  recorded twice, because a repeated number is ignored.
+- **Overflow:** the oldest event is overwritten. If `first_event` is more than one
+  above the host's last number, the difference is logged as lost events. The
+  current loans still come from STATUS.
+- **Reset:** history is lost. The new `boot_id` tells the host to start again from
+  event 1 and to mark open loans as needing a check.
+- TEST_HANG stops the named task for good. The task watchdog resets the chip about
+  3 s later. Set `FAULT_INJECTION` to 0 to refuse it (`BAD_TYPE`).
 
 ## Retries and disconnects
 
@@ -125,15 +146,37 @@ restart and reconcile only when safe. Restarting does not recover lost history.
 - Nothing in the station waits for the host. The comm task is the lowest-priority
   application task, and it only reads its queues with a zero timeout.
 
-## Host database recovery
+## Diagnostics
 
-Version 2 adds boot identities; flash the matching firmware when updating the host.
-Old firmware versions are rejected by the host rather than parsed as version 2.
-Existing databases gain a boot-identity column in place. Loans whose legacy boot
-cannot be identified are retained as unknown for operator review.
+| Type | Name | Direction | Payload |
+| --- | --- | --- | --- |
+| 0x0C | GET_DIAG | host to device | none; the device sends DIAG, then ACK |
+| 0x0D | SET_LOAD | host to device | u8 on (0 or 1): overload test task |
+| 0x0E | DIAG | device to host | 38 bytes, below |
 
-Events received before the first matching STATUS are buffered (up to 256), then
-applied before snapshot repair so return bay and lateness are preserved. Checkout and return events carry the captured loan deadline, even if the default
-loan duration has since changed. Active loan deadlines are also corrected from
-per-loan remaining time in STATUS; changing the
-new-loan duration does not extend existing loans.
+| Offset | Field | Meaning |
+| --- | --- | --- |
+| 0 | u32 latency_last_us | switch change to outputs updated |
+| 4 | u32 latency_max_us | worst since boot |
+| 8 | u32 samples | changes measured |
+| 12 | u32 misses | samples over the 100 ms deadline |
+| 16 | u16 × 4 | free stack in bytes: sensor, controller, comm, load |
+| 24 | u16 × 6 | CPU use in tenths of a percent of one core since the last DIAG: sensor, controller, comm, load, idle core 0, idle core 1 |
+| 36 | u8 load_on | overload task running |
+| 37 | u8 reset_reason | `esp_reset_reason_t` of the last boot |
+
+## Compatibility and recovery fixes
+
+Protocol version 3 combines four bays and event replay with the Stage 5 safety
+fixes. Update firmware and host together; older protocol versions are rejected.
+Database upgrades check the boot-ID and replay-cursor columns independently,
+including databases already upgraded by Stage 5.
+
+Replayed dates use the host time at which the matching STATUS was received, plus
+the signed difference between the event and STATUS uptime. The same calculation
+handles 32-bit uptime wrap. Loan events carry their captured deadline, so later
+changes to the default duration cannot rewrite historical deadlines.
+
+A sensor sequence gap or dropped controller event latches a data-loss fault.
+CLEAR_FAULT and RECONCILE cannot clear it; verify records before restarting.
+Replay recovers events already in the ring, not events lost before reaching it.

@@ -49,7 +49,7 @@ MESSAGES = {
         p.ACK_BAD_VALUE: "The station refused the session number; try again.",
     },
     "finish": {p.ACK_MISMATCH: "That session has already ended."},
-    "reconcile": {p.ACK_NOT_READY: "Can't reconcile: all six items must be in the holder, "
+    "reconcile": {p.ACK_NOT_READY: "Can't reconcile: all four items must be in the holder, "
                                    "with no loans and no open session."},
     "clear_fault": {p.ACK_NOT_READY: "Can't clear yet: the holder doesn't match the loans. Put "
                                      "back any item taken without a checkout, or take out any "
@@ -103,6 +103,8 @@ class Station:
         self.hub = Hub()
         self.link = None
         self.link_state = {"state": "connecting", "detail": f"opening {port}", "since": time.time()}
+        self.replay_asked = 0.0           # host time of the last GET_EVENTS
+        self.replay_batch_end = 0         # number of the last event that request can return
         self.last_session_tried = 0       # session ids must increase, even after a lost ACK
         self.cmd_lock = threading.Lock()  # one TA command at a time
 
@@ -121,17 +123,29 @@ class Station:
         try:
             for note in self.db.observe_status(s):
                 self._event(self.db.log_note("repair", note))
-            for row in self.db.take_ready_events():
-                self._event(row)
+            # Fetch missed events. post() does not block this reader thread; if the request
+            # or a reply is lost, the next STATUS asks again.
+            after = self.db.replay_after(s)
+            if after is not None and self.link and time.time() - self.replay_asked > 0.3:
+                self.request_events(after)
         except Exception as err:          # never let a DB problem stop the serial reader
             self.on_log(f"database: {err}")
         self.hub.publish({"type": "status", "status": self.view(s)})
 
     def on_event(self, e):
         try:
-            self._event(self.db.record_event(e))
+            row = self.db.record_event(e)
+            if row:                       # None: duplicate or out of order
+                self._event(row)
+                if e["number"] == self.replay_batch_end:  # full batch: there may be more
+                    self.request_events(e["number"])
         except Exception as err:
             self.on_log(f"database: {err}")
+
+    def request_events(self, after):
+        self.replay_asked = time.time()
+        self.replay_batch_end = after + p.EVENT_REPLAY_BATCH
+        self.link.post(p.GET_EVENTS, p.events_payload(after))
 
     def on_link(self, state, detail):
         self.link_state = {"state": state, "detail": detail, "since": time.time()}
@@ -144,8 +158,6 @@ class Station:
         self.hub.publish({"type": "log", "text": text})
 
     def _event(self, row):
-        if row is None:
-            return  # buffered until the first STATUS identifies its boot
         self.hub.publish({"type": "event", "event": row})
 
     # ---- views ----
@@ -155,7 +167,7 @@ class Station:
         if s is None:
             return None
         names = self.db.names_by_ref()
-        bays = [{"name": name, "equipment": "board" if i < 3 else "cable",
+        bays = [{"name": name, "equipment": "board" if i < p.BOARD_BAYS else "cable",
                  "present": bool(s["present"] >> i & 1), "attention": bool(s["attention"] >> i & 1),
                  "pending": bool(s["pending"] >> i & 1)} for i, name in enumerate(p.BAYS)]
         loans = [dict(loan, equipment=p.EQUIPMENT.get(loan["type"], "?"),

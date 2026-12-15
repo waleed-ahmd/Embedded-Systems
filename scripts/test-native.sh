@@ -11,7 +11,11 @@ build_ci/native/test-sanitized | tee build_ci/native/test-results.txt
 cc "${flags[@]}" "${sanitize[@]}" \
   firmware/main/proto.c firmware/main/loan_manager.c tests/test_proto.c -o build_ci/native/test-proto
 build_ci/native/test-proto | tee -a build_ci/native/test-results.txt
+cc "${flags[@]}" "${sanitize[@]}" \
+  firmware/main/event_buffer.c tests/test_event_buffer.c -o build_ci/native/test-events
+build_ci/native/test-events | tee -a build_ci/native/test-results.txt
 python3 tests/test_controller.py
+python3 tests/test_diagnostics.py
 python3 host/test_codec.py
 python3 host/test_database.py
 # Separate executable for coverage: no mixing sanitizer and coverage data.

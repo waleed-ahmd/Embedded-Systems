@@ -8,7 +8,7 @@ extern const gpio_num_t switch_pins[ITEM_COUNT];
 
 /*
  * Represents the independent occupancy state
- * of the six equipment slots.
+ * of the four equipment slots.
  */
 typedef struct
 {

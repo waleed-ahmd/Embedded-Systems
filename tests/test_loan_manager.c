@@ -14,7 +14,7 @@ static loan_station_t ready(void)
     }
     assert(station_available(&s, EQUIPMENT_BOARD) == 0);
     assert(station_reconcile(&s, 1, &e) == RESULT_OK);
-    assert(station_available(&s, EQUIPMENT_BOARD) == 3);
+    assert(station_available(&s, EQUIPMENT_BOARD) == 2);
     return s;
 }
 
@@ -52,8 +52,8 @@ static void swapped_returns(void)
     assert(presence(&s, ITEM_B02, false, 7 * SEC).loan_id == 3);
     assert(presence(&s, ITEM_C02, false, 8 * SEC).loan_id == 4);
     finish(&s, 2, 9 * SEC);
-    assert(station_available(&s, EQUIPMENT_BOARD) == 1);
-    assert(station_available(&s, EQUIPMENT_CABLE) == 1);
+    assert(station_available(&s, EQUIPMENT_BOARD) == 0);
+    assert(station_available(&s, EQUIPMENT_CABLE) == 0);
     assert(session_start(&s, SESSION_RETURN, 3, 999, 60, 10 * SEC, &e) == RESULT_MISMATCH);
     start(&s, SESSION_RETURN, 3, 101, 7201 * SEC);
     assert(loan_tick(&s.loans[0], 7202 * SEC - 1).type == EVENT_NONE);
@@ -68,15 +68,15 @@ static void swapped_returns(void)
     assert(presence(&s, ITEM_B01, true, 7207 * SEC).loan_id == 3);
     assert(presence(&s, ITEM_C01, true, 7208 * SEC).loan_id == 4);
     finish(&s, 4, 7209 * SEC);
-    assert(station_available(&s, EQUIPMENT_BOARD) == 3);
-    assert(station_available(&s, EQUIPMENT_CABLE) == 3);
+    assert(station_available(&s, EQUIPMENT_BOARD) == 2);
+    assert(station_available(&s, EQUIPMENT_CABLE) == 2);
     for (int i = 0; i < ITEM_COUNT; ++i)
     {
         assert(!s.loans[i].active);
     }
 }
 
-static void six_and_oldest(void)
+static void four_and_oldest(void)
 {
     loan_station_t s = ready();
     start(&s, SESSION_CHECKOUT, 1, 101, SEC);
@@ -86,12 +86,12 @@ static void six_and_oldest(void)
     }
     finish(&s, 1, 9 * SEC);
     start(&s, SESSION_RETURN, 2, 101, 10 * SEC);
-    assert(presence(&s, ITEM_B03, true, 11 * SEC).loan_id == 1);
-    assert(presence(&s, ITEM_C03, true, 12 * SEC).loan_id == 4);
-    assert(s.loans[1].active && s.loans[4].active);
+    assert(presence(&s, ITEM_B02, true, 11 * SEC).loan_id == 1);
+    assert(presence(&s, ITEM_C02, true, 12 * SEC).loan_id == 3);
+    assert(s.loans[1].active && s.loans[3].active);
     finish(&s, 2, 13 * SEC);
     start(&s, SESSION_CHECKOUT, 3, 102, 14 * SEC);
-    assert(presence(&s, ITEM_B03, false, 15 * SEC).loan_id == 7);
+    assert(presence(&s, ITEM_B02, false, 15 * SEC).loan_id == 5);
 }
 
 static void pending_returns(void)
@@ -134,8 +134,8 @@ static void pending_returns(void)
     assert(e.type == EVENT_RETURN && e.was_overdue && e.loan_id == 2);
     finish(&s, 3, 7207 * SEC);
     assert(!s.slots[ITEM_C01].return_pending && !s.loans[1].active && !s.fault);
-    assert(station_available(&s, EQUIPMENT_BOARD) == 3);
-    assert(station_available(&s, EQUIPMENT_CABLE) == 3);
+    assert(station_available(&s, EQUIPMENT_BOARD) == 2);
+    assert(station_available(&s, EQUIPMENT_CABLE) == 2);
 
     /* A borrower with a cable may open a session despite another student's
      * pending board. Only a matching type can close their loan. */
@@ -186,7 +186,7 @@ static void separate_pending_borrowers(void)
     presence(&s, ITEM_B02, false, 14 * SEC);
     assert(presence(&s, ITEM_B02, true, 15 * SEC).loan_id == 2);
     finish(&s, 4, 16 * SEC);
-    assert(station_available(&s, EQUIPMENT_BOARD) == 3 && !s.fault);
+    assert(station_available(&s, EQUIPMENT_BOARD) == 2 && !s.fault);
 }
 
 static void moved_pending_return(void)
@@ -211,8 +211,8 @@ static void moved_pending_return(void)
     assert(!s.return_retries[EQUIPMENT_BOARD] && !s.slots[ITEM_B01].return_pending);
     finish(&s, 4, 14 * SEC);
     assert(!s.loans[0].active && s.loans[1].active);
-    assert(station_available(&s, EQUIPMENT_BOARD) == 2);
-    assert(station_available(&s, EQUIPMENT_CABLE) == 3);
+    assert(station_available(&s, EQUIPMENT_BOARD) == 1);
+    assert(station_available(&s, EQUIPMENT_CABLE) == 2);
 }
 
 static void multiple_lifted_returns(void)
@@ -239,7 +239,7 @@ static void multiple_lifted_returns(void)
     assert(presence(&s, ITEM_B02, true, 74 * SEC).loan_id == 2);
     assert(!s.return_retries[EQUIPMENT_BOARD] && !s.return_retries[EQUIPMENT_CABLE]);
     finish(&s, 3, 75 * SEC);
-    assert(station_available(&s, EQUIPMENT_BOARD) == 3);
+    assert(station_available(&s, EQUIPMENT_BOARD) == 2);
 }
 
 static void faults(void)
@@ -251,7 +251,7 @@ static void faults(void)
     finish(&s, 1, 3 * SEC);
     assert(presence(&s, ITEM_B01, true, 4 * SEC).type == EVENT_RETURN_PENDING);
     assert(s.slots[ITEM_B01].present && !s.fault && s.loans[0].active);
-    assert(station_present(&s, EQUIPMENT_BOARD) == 3);
+    assert(station_present(&s, EQUIPMENT_BOARD) == 2);
     assert(station_available(&s, EQUIPMENT_BOARD) == 0);
     assert(station_reconcile(&s, 5 * SEC, &e) == RESULT_NOT_READY);
     assert(loan_tick(&s.loans[0], 7202 * SEC).type == EVENT_OVERDUE);
@@ -296,7 +296,7 @@ static void clear_fault(void)
     assert(presence(&s, ITEM_B01, true, 3 * SEC).type == EVENT_UNEXPECTED_RETURN);
     assert(station_clear_fault(&s, 4 * SEC, &e) == RESULT_OK && e.type == EVENT_FAULT_CLEARED);
     assert(!s.fault && !s.slots[ITEM_B01].attention_required);
-    assert(station_available(&s, EQUIPMENT_BOARD) == 3);
+    assert(station_available(&s, EQUIPMENT_BOARD) == 2);
 
     /* An active loan and its deadline survive a fault and its clearing. */
     start(&s, SESSION_CHECKOUT, 1, 101, 5 * SEC);
@@ -307,8 +307,9 @@ static void clear_fault(void)
     assert(station_clear_fault(&s, 9 * SEC, &e) == RESULT_NOT_READY);
     presence(&s, ITEM_C02, true, 10 * SEC);
     assert(station_clear_fault(&s, 11 * SEC, &e) == RESULT_OK);
-    assert(s.loans[0].active && s.loans[0].borrower_id == 101 && s.loans[0].deadline_us == deadline);
-    assert(station_available(&s, EQUIPMENT_BOARD) == 2);
+    assert(s.loans[0].active && s.loans[0].borrower_id == 101 &&
+           s.loans[0].deadline_us == deadline);
+    assert(station_available(&s, EQUIPMENT_BOARD) == 1);
 
     /* A board pushed back in during a fault would be counted twice (bay + loan). */
     station_fault(&s);
@@ -366,7 +367,7 @@ static void loan_duration(void)
 int main(void)
 {
     swapped_returns();
-    six_and_oldest();
+    four_and_oldest();
     pending_returns();
     separate_pending_borrowers();
     moved_pending_return();
@@ -375,7 +376,7 @@ int main(void)
     clear_fault();
     data_loss_fault();
     loan_duration();
-    puts("PASS: six slots, swapped returns, borrower/type isolation, deadlines, FIFO matching, "
-         "expiry, faults, clear fault, data-loss latch, loan duration");
+    puts("PASS: four slots, swapped returns, borrower/type isolation, deadlines, FIFO matching, "
+         "expiry, faults, clear fault, loan duration");
     return 0;
 }

@@ -1,12 +1,23 @@
 #include "controller.h"
 #include "config.h"
 #include "messages.h"
+#include "diagnostics.h"
+#include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "esp_err.h"
 
 static void emit(const station_queues_t *q, station_status_t *s, loan_event_t e)
 {
-    if (e.type != EVENT_NONE && xQueueSend(q->event_queue, &e, 0) != pdTRUE)
+    if (e.type == EVENT_NONE)
+    {
+        return;
+    }
+    e.number = s->event_number + 1U;
+    if (xQueueSend(q->event_queue, &e, 0) == pdTRUE)
+    {
+        s->event_number = e.number; /* only queued events are numbered: no holes */
+    }
+    else
     {
         ++s->lost_events;
         station_data_loss(&s->station);
@@ -51,9 +62,13 @@ void controller_task(void *pvParameters)
     sensor_event_t reading;
     station_command_t cmd;
     publish(q, &s);
+    ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
     for (;;)
     {
+        ESP_ERROR_CHECK(esp_task_wdt_reset());
+        diag_hang_point(DIAG_TASK_CONTROLLER);
         bool dirty = false;
+        uint32_t edge_us = 0;
         TickType_t wait = pdMS_TO_TICKS(CONTROL_WAIT_MS);
         if (xQueueReceive(q->sensor_queue, &reading, wait ? wait : 1) == pdTRUE)
         {
@@ -86,6 +101,7 @@ void controller_task(void *pvParameters)
             }
             s.sensor_sequence = reading.sequence;
             s.sensors_ready = true;
+            edge_us = reading.edge_us;
             dirty = true;
         }
         /* Drain older sensor observations before changing session boundaries. */
@@ -158,5 +174,6 @@ void controller_task(void *pvParameters)
         {
             publish(q, &s);
         }
+        diag_output_done(edge_us); /* the LEDs now reflect the switch change */
     }
 }

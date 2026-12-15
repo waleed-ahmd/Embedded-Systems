@@ -87,7 +87,7 @@ button { font: inherit; }
 
 /* ---- holder ---- */
 .bay-row-label { font-size: 12px; font-weight: 600; color: var(--muted); margin: 6px 0 6px; }
-.bays { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 10px; }
+.bays { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-bottom: 10px; }
 .bay {
   border-radius: 10px; padding: 12px 12px 14px; border: 2px solid var(--line);
   background: #fafbfc; min-height: 96px; position: relative; transition: all .25s;
