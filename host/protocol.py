@@ -35,6 +35,9 @@ NO_BAY = 0xFF
 
 LOAN_DURATION_MIN_S, LOAN_DURATION_MAX_S = 1, 86400
 STATUS_FIXED_LEN, STATUS_LOAN_LEN, EVENT_LEN = 32, 14, 20
+# Match proto.h: header, maximum payload, CRC and COBS (excluding delimiter).
+FRAME_MAX_RAW = 4 + 128 + 2
+FRAME_MAX_BODY = FRAME_MAX_RAW + FRAME_MAX_RAW // 254 + 1
 
 
 # ---- framing ----
@@ -113,7 +116,8 @@ def parse_status(payload: bytes) -> dict:
                       "overdue": overdue, "left_s": loan_left_s})
     return {"t_ms": t_ms, "present": present, "attention": attention, "pending": pending,
             "sensors_ready": bool(flags & 1), "reconciled": bool(flags & 2),
-            "fault": bool(flags & 4), "boards_free": boards_free, "cables_free": cables_free,
+            "fault": bool(flags & 4), "data_loss_fault": bool(flags & 8),
+            "boards_free": boards_free, "cables_free": cables_free,
             "mode": mode, "session_id": session_id, "borrower": borrower, "left_s": left_s,
             "last_session_id": last_session_id, "lost_events": lost_events,
             "loan_duration_s": loan_duration_s, "loans": loans}

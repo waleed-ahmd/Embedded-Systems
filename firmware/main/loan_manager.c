@@ -74,10 +74,16 @@ void station_fault(loan_station_t *s)
     }
 }
 
+void station_data_loss(loan_station_t *s)
+{
+    s->data_loss_fault = true;
+    station_fault(s);
+}
+
 loan_result_t station_reconcile(loan_station_t *s, int64_t now, loan_event_t *event)
 {
     *event = (loan_event_t){0};
-    if (s->session.mode != SESSION_IDLE)
+    if (s->data_loss_fault || s->session.mode != SESSION_IDLE)
     {
         return RESULT_NOT_READY;
     }
@@ -125,7 +131,7 @@ static unsigned accounted_for(const loan_station_t *s, equipment_type_t type)
 loan_result_t station_clear_fault(loan_station_t *s, int64_t now, loan_event_t *event)
 {
     *event = (loan_event_t){0};
-    if (!s->reconciled)
+    if (s->data_loss_fault || !s->reconciled)
     {
         return RESULT_NOT_READY; /* nothing to compare against yet: reconcile instead */
     }

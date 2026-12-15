@@ -56,6 +56,10 @@ pending return counts once, as its loan). If not, it answers `NOT_READY` and the
 operator must put the holder right first (put a taken item back, or take out an
 item that was pushed in without a return session). Active loans, deadlines and
 pending returns are never changed. A station with no fault answers `OK`.
+A sensor sequence gap or event queue data-loss fault stays latched for the
+current boot: neither `CLEAR_FAULT` nor `RECONCILE` can clear it. Keep the
+station out of service, preserve and verify outstanding loan records, then
+restart and reconcile only when safe. Restarting does not recover lost history.
 
 ### ACK status
 
@@ -78,7 +82,7 @@ pending returns are never changed. A station with no fault answers `OK`.
 | 4 | u8 present_mask | bit i = bay i has an item |
 | 5 | u8 attention_mask | bit i = bay needs the operator |
 | 6 | u8 pending_mask | bit i = return waiting for identification |
-| 7 | u8 flags | bit0 sensors ready, bit1 reconciled, bit2 fault |
+| 7 | u8 flags | bit0 sensors ready, bit1 reconciled, bit2 fault, bit3 data-loss fault |
 | 8 | u8 boards_free | available to borrow |
 | 9 | u8 cables_free | available to borrow |
 | 10 | u8 session_mode | 0 idle, 1 checkout, 2 return |

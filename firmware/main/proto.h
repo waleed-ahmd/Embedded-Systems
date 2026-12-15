@@ -30,6 +30,7 @@
 #define FLAG_SENSORS_READY (1u << 0)
 #define FLAG_RECONCILED (1u << 1)
 #define FLAG_FAULT (1u << 2)
+#define FLAG_DATA_LOSS (1u << 3) /* sticky fault; counts cannot clear it */
 
 /* message types */
 enum

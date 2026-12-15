@@ -9,7 +9,7 @@ static void emit(const station_queues_t *q, station_status_t *s, loan_event_t e)
     if (e.type != EVENT_NONE && xQueueSend(q->event_queue, &e, 0) != pdTRUE)
     {
         ++s->lost_events;
-        station_fault(&s->station);
+        station_data_loss(&s->station);
     }
 }
 
@@ -59,7 +59,7 @@ void controller_task(void *pvParameters)
         {
             if (reading.sequence != s.sensor_sequence + 1U)
             {
-                station_fault(&s.station);
+                station_data_loss(&s.station);
                 ++s.lost_events;
             }
             for (int pass = 0; pass < 2; ++pass)
@@ -77,7 +77,7 @@ void controller_task(void *pvParameters)
                         s.station.slots[i].present != reading.presence.present[i] &&
                         !uxQueueSpacesAvailable(q->event_queue))
                     {
-                        station_fault(&s.station);
+                        station_data_loss(&s.station);
                     }
                     emit(q, &s,
                          station_presence(&s.station, (item_id_t)i, reading.presence.present[i],

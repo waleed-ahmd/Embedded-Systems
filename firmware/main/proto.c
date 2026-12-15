@@ -216,6 +216,10 @@ void msg_status(msg_t *m, uint16_t seq, const loan_station_t *s, int64_t now_us,
     {
         flags |= FLAG_FAULT;
     }
+    if (s->data_loss_fault)
+    {
+        flags |= FLAG_DATA_LOSS;
+    }
 
     m->version = PROTO_VERSION;
     m->type = MSG_STATUS;

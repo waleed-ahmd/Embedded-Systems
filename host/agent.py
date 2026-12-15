@@ -53,7 +53,9 @@ def status_text(s: dict, link_up: bool) -> str:
              "reconciled" if s["reconciled"] else "NOT reconciled",
              f"free boards {s['boards_free']} cables {s['cables_free']}",
              f"lost events {s['lost_events']}"]
-    if s["fault"]:
+    if s.get("data_loss_fault"):
+        words.append("DATA LOSS FAULT (operator recovery required)")
+    elif s["fault"]:
         words.append("FAULT")
     lines = [", ".join(words), (" " * 8 + "".join(f"{bay:^5}" for bay in BAYS)).rstrip()]
     for name, mask in (("present", s["present"]), ("attn", s["attention"]),

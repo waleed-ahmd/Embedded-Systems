@@ -76,6 +76,7 @@ typedef struct
     /* Length of new loans; the host can change it. Existing deadlines keep theirs. */
     uint32_t loan_duration_s;
     bool fault;
+    bool data_loss_fault; /* sticky until restart and verified reconciliation */
     bool reconciled;
 } loan_station_t;
 
@@ -120,9 +121,11 @@ equipment_type_t equipment_type(item_id_t id);
 unsigned station_present(const loan_station_t *s, equipment_type_t type);
 unsigned station_available(const loan_station_t *s, equipment_type_t type);
 void station_fault(loan_station_t *s);
+void station_data_loss(loan_station_t *s);
 loan_result_t station_reconcile(loan_station_t *s, int64_t now, loan_event_t *event);
-/* Operator has checked the holder: clear the fault only if every item is either in a
- * bay or out on an active loan. Loans and deadlines are never changed. */
+/* Operator has checked the holder: clear an ordinary fault only if every item is
+ * either in a bay or out on an active loan. Data-loss faults stay latched.
+ * Loans and deadlines are never changed. */
 loan_result_t station_clear_fault(loan_station_t *s, int64_t now, loan_event_t *event);
 loan_result_t station_set_loan_duration(loan_station_t *s, uint32_t seconds);
 loan_result_t session_start(loan_station_t *s, session_mode_t mode, uint32_t id, uint32_t borrower,

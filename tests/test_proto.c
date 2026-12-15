@@ -292,6 +292,13 @@ static void status_and_event(void)
     msg_status(&m, 8, &s, 5 * SEC, true, 0);
     assert(p[10] == SESSION_IDLE && get_u32(&p[11]) == 0 && get_u16(&p[19]) == 0);
     assert(get_u32(&p[21]) == 1 && get_u16(&p[25]) == 0);
+
+    /* Serious faults use an additional flag, without changing STATUS size. */
+    station_data_loss(&s);
+    msg_status(&m, 9, &s, 6 * SEC, true, 1);
+    assert(p[7] == (FLAG_SENSORS_READY | FLAG_RECONCILED | FLAG_FAULT | FLAG_DATA_LOSS));
+    assert(m.payload_len == STATUS_FIXED_LEN + STATUS_LOAN_LEN && p[31] == 1);
+    assert(p[8] == 0 && p[9] == 0);
 }
 
 int main(void)

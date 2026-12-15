@@ -4,6 +4,8 @@ import random, struct
 from protocol import (crc16_ccitt, cobs_encode, cobs_decode, frame_encode, frame_decode,
                       parse_status, parse_event, parse_bay, START_CHECKOUT)
 from agent import event_text
+from serial_client import FrameReader
+from protocol import FRAME_MAX_BODY
 
 assert crc16_ccitt(b"123456789") == 0x29B1
 assert cobs_encode(bytes([0x11, 0x22, 0x00, 0x33])) == bytes([0x03, 0x11, 0x22, 0x02, 0x33])
@@ -35,6 +37,10 @@ assert len(status) == 32 + 2 * 14
 s = parse_status(status)
 assert s["t_ms"] == 123456 and s["present"] == 0b110110 and s["attention"] == 1
 assert s["pending"] == 2 and s["sensors_ready"] and s["reconciled"] and not s["fault"]
+assert not s["data_loss_fault"]
+loss_status = bytearray(status)
+loss_status[7] |= 12  # fault and data-loss bits
+assert parse_status(loss_status)["data_loss_fault"]
 assert (s["boards_free"], s["cables_free"], s["mode"]) == (2, 1, 1)
 assert (s["session_id"], s["borrower"], s["left_s"]) == (3, 101, 42)
 assert (s["last_session_id"], s["lost_events"], s["loan_duration_s"]) == (3, 5, 7200)
@@ -62,4 +68,17 @@ for _ in range(2000):
     data = bytes(random.choice([0, random.randrange(256)]) for _ in range(random.randrange(600)))
     enc = cobs_encode(data)
     assert 0 not in enc and cobs_decode(enc) == data
-print("codec matches the C implementation")
+reader = FrameReader()
+assert list(reader.feed(c_frame[:5])) == []
+assert list(reader.feed(c_frame[5:])) == [c_frame[:-1]]
+assert list(reader.feed(b"x" * (FRAME_MAX_BODY + 10000))) == []
+assert len(reader.buf) == 0 and reader.too_long == 1 and reader.discarding
+assert list(reader.feed(c_frame)) == []  # discard until delimiter, not a valid suffix
+assert list(reader.feed(c_frame)) == [c_frame[:-1]]
+maximum = frame_encode(START_CHECKOUT, 1, b"x" * 128)
+assert len(maximum) - 1 == FRAME_MAX_BODY
+assert list(reader.feed(maximum)) == [maximum[:-1]]
+assert list(reader.feed(b"x")) == []
+reader.reset()
+assert list(reader.feed(c_frame)) == [c_frame[:-1]]
+print("codec matches the C implementation; bounded receiver recovers after oversized frames")
