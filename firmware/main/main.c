@@ -15,6 +15,8 @@
 #include "diagnostics.h"
 #include "esp_task_wdt.h"
 
+_Static_assert(portNUM_PROCESSORS == 2, "LabDock requires a dual-core ESP32 build");
+
 static const char *TAG = "LABDOCK";
 
 /*
@@ -69,6 +71,7 @@ static void start_task(TaskFunction_t function, const char *name, uint32_t stack
     BaseType_t result =
         xTaskCreatePinnedToCore(function, name, stack, &queues, priority, &handle, core);
     ESP_ERROR_CHECK(result == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
+    ESP_ERROR_CHECK(xTaskGetCoreID(handle) == core ? ESP_OK : ESP_ERR_INVALID_STATE);
     diag_register_task(diag_index, handle);
 }
 

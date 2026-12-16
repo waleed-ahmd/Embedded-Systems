@@ -138,3 +138,44 @@ receive(STATUS, 6, reboot)
 assert link.up and link.status['boot_id'] == 56
 assert transitions[-2] == ('down', None) and not seen[-1][1]
 print('PASS: fresh STATUS required after disconnect and boot change')
+
+# A TCP peer which accepts but never sends a STATUS, or later goes silent,
+# must be reopened. ACK traffic cannot keep the connection fresh.
+link.opened_at = 100.0
+link.status_time = 0.0
+assert not link._status_expired(102.9)
+assert link._status_expired(103.1)
+link.status_time = 102.0
+link.last_rx = 104.0
+assert not link._status_expired(104.9)
+assert link._status_expired(105.1)
+print("PASS: TCP freshness timeout requires STATUS, even on a newly opened socket")
+
+from unittest.mock import patch
+from types import SimpleNamespace
+import serial_client
+
+class SilentPort:
+    def read(self, _size):
+        return b""
+
+silent_link = Link.__new__(Link)
+silent_link.running = True
+silent_link.is_tcp = True
+silent_link.up = False
+silent_link.ser = SilentPort()
+silent_link.serial = SimpleNamespace(SerialException=OSError)
+silent_link.stats = {}
+silent_link.opened_at = 100.0
+silent_link.status_time = 0.0
+reopened = []
+
+def reopen_silent(detail):
+    reopened.append(detail)
+    silent_link.running = False
+
+silent_link.reopen = reopen_silent
+with patch.object(serial_client.time, "time", return_value=104.0):
+    silent_link.reader()
+assert reopened == ["no fresh STATUS for 3 s"]
+print("PASS: reader reopens a silent TCP connection before first STATUS")

@@ -16,6 +16,7 @@ cc "${flags[@]}" "${sanitize[@]}" \
 build_ci/native/test-events | tee -a build_ci/native/test-results.txt
 python3 tests/test_controller.py
 python3 tests/test_diagnostics.py
+python3 tests/test_wifi_transport.py
 python3 host/test_codec.py
 python3 host/test_database.py
 # Separate executable for coverage: no mixing sanitizer and coverage data.
