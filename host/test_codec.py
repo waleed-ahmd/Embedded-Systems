@@ -99,3 +99,42 @@ old_body = cobs_encode(old_raw + struct.pack("<H", crc16_ccitt(old_raw)))
 link.on_frame(old_body)
 assert logs and "unsupported protocol version" in logs[0]
 assert link.stats["good"] == 0 and not link.up
+
+# A CRC-valid ACK or EVENT cannot enable commands after a disconnect.
+import queue
+from protocol import ACK, STATUS, EVENT
+link.stats = dict(good=0, bad_crc=0, bad_cobs=0, gaps=0, acks=0)
+link.last_seq = None
+link.status = None
+link.status_time = 0.0
+link.diag = None
+link.acks = queue.Queue()
+transitions = []
+link.on_link = lambda state, detail: transitions.append((state, link.status))
+link.on_event = lambda event: None
+seen = []
+link.on_status = lambda snapshot: seen.append((snapshot, link.up))
+
+def receive(kind, seq, payload):
+    link.on_frame(frame_encode(kind, seq, payload)[:-1])
+
+receive(ACK, 1, struct.pack('<HB', 1, 0))
+assert not link.up and link.status is None
+receive(STATUS, 2, b'bad')
+assert not link.up and link.status is None
+receive(STATUS, 3, status)
+assert link.up and link.status['boot_id'] == 55 and not seen[-1][1]
+assert transitions[-1][0] == 'up' and transitions[-1][1] == link.status
+link._set_up(False, 'timeout')
+assert link.status is None and link.status_time == 0 and not link.up
+receive(EVENT, 4, struct.pack('<BBBBIIIIIII', 6, 0xff, 2, 0, 0, 0, 0, 5, 1, 55, 0))
+assert not link.up and link.status is None
+receive(STATUS, 5, status)
+assert link.up
+# A changed boot without a transport disconnect also invalidates readiness.
+reboot = bytearray(status)
+struct.pack_into('<I', reboot, 31, 56)
+receive(STATUS, 6, reboot)
+assert link.up and link.status['boot_id'] == 56
+assert transitions[-2] == ('down', None) and not seen[-1][1]
+print('PASS: fresh STATUS required after disconnect and boot change')

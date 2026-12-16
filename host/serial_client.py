@@ -102,7 +102,14 @@ class Link:
         if self.ser:
             self.ser.close()
 
+    def _invalidate_status(self):
+        self.status = None
+        self.status_time = 0.0
+        self.diag = None
+
     def _set_up(self, up, detail=""):
+        if not up:
+            self._invalidate_status()
         if self.up != up:
             self.up = up
             self.on_link("up" if up else "down", detail)
@@ -113,6 +120,7 @@ class Link:
             self.ser.close()
             self.ser = None
         self.up = False
+        self._invalidate_status()
         self.last_seq = None
         self.on_link("reopening", f"{err}; trying again every {REOPEN_DELAY_S:.0f} s")
         while self.running:
@@ -142,8 +150,8 @@ class Link:
                 self.reopen(err)
                 frames.reset()            # half a frame from before the drop is useless
                 continue
-            if self.up and time.time() - self.last_rx > LINK_TIMEOUT_S:
-                self._set_up(False, f"nothing heard for {LINK_TIMEOUT_S:.0f} s")
+            if self.up and time.time() - self.status_time > LINK_TIMEOUT_S:
+                self._set_up(False, f"no fresh STATUS for {LINK_TIMEOUT_S:.0f} s")
             for body in frames.feed(data):
                 self.on_frame(body)
             self.stats["too_long"] = frames.too_long
@@ -159,7 +167,6 @@ class Link:
             return
         self.stats["good"] += 1
         self.last_rx = time.time()
-        self._set_up(True)
         if self.last_seq is not None and seq != (self.last_seq + 1) & 0xFFFF:
             self.stats["gaps"] += 1       # lost frames, or the device restarted
         self.last_seq = seq
@@ -168,9 +175,14 @@ class Link:
                 self.stats["acks"] += 1
                 self.acks.put(parse_ack(payload))
             elif mtype == STATUS:
-                self.status = parse_status(payload)
+                status = parse_status(payload)
+                if self.status is not None and self.status["boot_id"] != status["boot_id"]:
+                    self._set_up(False, "station restarted; synchronising")
+                # Synchronise the host database before marking a new link ready.
+                self.on_status(status)
+                self.status = status
                 self.status_time = time.time()
-                self.on_status(self.status)
+                self._set_up(True)
             elif mtype == DIAG:
                 self.diag = parse_diag(payload)
             elif mtype == EVENT:

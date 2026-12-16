@@ -227,7 +227,7 @@ function renderDesk() {
     const out = state.loans.filter((l) => l.state === "active" && l.student_id === student.id).length;
     $("selected-name").textContent = student.name;
     $("selected-meta").textContent = `Student no. ${student.student_number} · ${out ? `${out} item(s) out` : "nothing out"}`;
-    const ready = s && s.reconciled && !s.fault && state.link.state === "up";
+    const ready = state.serverUp && s && s.reconciled && !s.fault && state.link.state === "up";
     $("checkout-btn").disabled = !ready || (s.boards_free + s.cables_free === 0);
     $("return-btn").disabled = !ready || !out;
   }
@@ -422,13 +422,15 @@ function connect() {
       state.link = m.link;
       state.loans = m.loans;
       state.events = m.events;
-      if (m.status) { state.status = m.status; state.statusAt = performance.now(); }
+      state.status = m.status || null;
+      state.statusAt = performance.now();
       renderEvents();
     } else if (m.type === "status") {
       state.status = m.status;
       state.statusAt = performance.now();
     } else if (m.type === "link") {
       state.link = m.link;
+      if (m.link.state !== "up") state.status = null;
     } else if (m.type === "event") {
       state.events.unshift(m.event);
       state.events.length = Math.min(state.events.length, 300);
@@ -441,6 +443,7 @@ function connect() {
   };
   ws.onclose = () => {
     state.serverUp = false;
+    state.status = null;
     render();
     setTimeout(connect, 2000);
   };

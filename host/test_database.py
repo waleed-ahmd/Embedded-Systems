@@ -255,8 +255,8 @@ db.observe_status(wrapped)
 assert abs(db._station_time(0xffffff00) - (clock[0] - 0.336)) < 0.001
 db.close()
 
-# Per-loan remaining time repairs a recovered active deadline; a changed default
-# does not extend an existing loan, and overdue snapshots do not move it to now.
+# Event-derived deadlines survive rounded STATUS estimates, changed defaults,
+# and overdue snapshots.
 station.update(boot=51, events=0)
 db = LoanDB(':memory:')
 a = db.add_student('Alice', 'A')
@@ -264,11 +264,13 @@ db.observe_status(status(1000))
 e = dict(event('checkout', bay=0, equipment=0, loan_id=1, borrower=a['borrower_ref']),
          number=1, boot_id=51, t_ms=2000, deadline_ms=32000)
 assert db.record_event(e)
+event_due = db.loans("active")[0]["due_at"]
 s = status(2000, loans=[(1, a['borrower_ref'], 0, 0)], newest=1, duration=120)
 s['loans'][0]['left_s'] = 29
 db.observe_status(s)
 due = db.loans('active')[0]['due_at']
-assert datetime.fromisoformat(due).timestamp() == clock[0] + 29
+assert due == event_due
+assert datetime.fromisoformat(due).timestamp() == clock[0] + 31
 tick(1)
 s['t_ms'] += 1000
 s['loans'][0]['left_s'] = 28
@@ -306,3 +308,26 @@ with tempfile.TemporaryDirectory() as tmp:
     db.close()
 
 print('database regressions: partial upgrades, delayed replay, captured deadlines and reconnects OK')
+
+# A status-only loan can still refine its estimate. An authoritative overdue
+# event replaces that estimate and prevents later snapshots changing it.
+station.update(boot=53, events=0)
+db = LoanDB(':memory:')
+a = db.add_student('Alice', 'A')
+s = status(1000, loans=[(1, a['borrower_ref'], 0, 0)])
+db.observe_status(s)
+tick(2)
+s['t_ms'] += 2000
+s['loans'][0]['left_s'] = 7
+db.observe_status(s)
+assert datetime.fromisoformat(db.loans('active')[0]['due_at']).timestamp() == clock[0] + 7
+e = dict(event('overdue', equipment=0, loan_id=1, borrower=a['borrower_ref']),
+         boot_id=53, number=1, t_ms=4000, deadline_ms=4000)
+assert db.record_event(e)
+due = db.loans('active')[0]['due_at']
+s['newest_event'] = 1
+s['loans'][0]['left_s'] = 99
+db.observe_status(s)
+assert db.loans('active')[0]['due_at'] == due
+db.close()
+print('PASS: event deadlines preserved; status-only estimates remain recoverable')
