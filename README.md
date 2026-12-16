@@ -290,6 +290,14 @@ default/fallback and the existing FreeRTOS core split preserved. Follow
 [Stage 7 setup and verification](docs/STAGE7.md) for private credential
 configuration, reconnect behaviour and hardware acceptance tests.
 
+## Stage 8: timing and evidence collection
+
+Use the standalone `host/measure.py` runner over USB or Wi-Fi for physical or
+simulated checkout/return cycles, CPU and network stress, and offline observation.
+It produces raw CSVs, a JSON summary and an SVG chart of real observed samples.
+See [Stage 8 procedures and interpretation](docs/STAGE8.md) for commands, hardware
+setup, coverage limitations and manual acceptance tests.
+
 ## Native tests
 
 The loan-manager tests run without an ESP32 or ESP-IDF. From the repository root,

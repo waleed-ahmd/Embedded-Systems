@@ -13,8 +13,10 @@ static portMUX_TYPE edge_lock = portMUX_INITIALIZER_UNLOCKED;
 static unsigned pending_edge_us; /* 0 = no edge waiting */
 static unsigned edges_in_flight;
 
-/* Written only by the controller task, read by the communication task. */
-static atomic_uint latency_last_us, latency_max_us, latency_samples, latency_misses;
+/* Controller writes, communication reads. The same short critical section
+ * protects the complete snapshot so a new sample cannot be counted with an
+ * older last/max/miss value. No formatting or network I/O in this update. */
+static unsigned latency_last_us, latency_max_us, latency_samples, latency_misses;
 
 static atomic_bool load_on;
 static atomic_uint hang_mask;
@@ -84,17 +86,17 @@ void diag_output_done(uint32_t edge_us)
     {
         gpio_set_level(TIMING_GPIO, 0);
     }
-    portEXIT_CRITICAL_SAFE(&edge_lock);
-    atomic_store(&latency_last_us, latency);
-    if (latency > atomic_load(&latency_max_us))
+    latency_last_us = latency;
+    if (latency > latency_max_us)
     {
-        atomic_store(&latency_max_us, latency);
+        latency_max_us = latency;
     }
     if (latency > CONTROL_DEADLINE_MS * 1000U)
     {
-        atomic_fetch_add(&latency_misses, 1);
+        ++latency_misses;
     }
-    atomic_fetch_add(&latency_samples, 1);
+    ++latency_samples;
+    portEXIT_CRITICAL_SAFE(&edge_lock);
 }
 
 void diag_register_task(int index, TaskHandle_t task)
@@ -110,14 +112,16 @@ void diag_collect(diag_t *out)
     uint32_t elapsed = now - previous_time;
     previous_time = now;
 
+    portENTER_CRITICAL_SAFE(&edge_lock);
     *out = (diag_t){
-        .latency_last_us = atomic_load(&latency_last_us),
-        .latency_max_us = atomic_load(&latency_max_us),
-        .latency_samples = atomic_load(&latency_samples),
-        .latency_misses = atomic_load(&latency_misses),
+        .latency_last_us = latency_last_us,
+        .latency_max_us = latency_max_us,
+        .latency_samples = latency_samples,
+        .latency_misses = latency_misses,
         .load_on = atomic_load(&load_on),
-        .reset_reason = (uint8_t)esp_reset_reason(),
     };
+    portEXIT_CRITICAL_SAFE(&edge_lock);
+    out->reset_reason = (uint8_t)esp_reset_reason();
     for (int i = 0; i < DIAG_TASK_COUNT; ++i)
     {
         TaskHandle_t task = i == DIAG_TASK_IDLE0   ? xTaskGetIdleTaskHandleForCore(0)

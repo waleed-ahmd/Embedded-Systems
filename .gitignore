@@ -112,3 +112,6 @@ Desktop.ini
 *.db
 *.db-journal
 __pycache__/
+
+# Local Stage 8 measurements; copy reviewed evidence into docs if submitting.
+/measurements/
