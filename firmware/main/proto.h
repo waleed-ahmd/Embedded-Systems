@@ -26,6 +26,8 @@
 #define EVENT_LEN 32
 #define EVENT_REPLAY_BATCH 16 /* events sent for one GET_EVENTS */
 #define DIAG_LEN 38
+#define RUNTIME_STATS_MAX_BYTES 4096 /* including the terminating NUL, not sent */
+#define RUNTIME_STATS_HEADER_LEN 6 /* request seq, offset, total length: u16 each */
 
 /* Order of the tasks in DIAG. The first DIAG_STACK_COUNT also report free stack. */
 enum
@@ -66,6 +68,8 @@ enum
     MSG_DIAG = 0x0E,              /* device -> host: timing and resource figures */
     MSG_GET_EVENTS = 0x0F,        /* host -> device: u32 last event number it has */
     MSG_TEST_HANG = 0x10,         /* host -> device: u8 task, watchdog test       */
+    MSG_GET_RUNTIME_STATS = 0x11, /* host -> device: no payload                  */
+    MSG_RUNTIME_STATS = 0x12,     /* device -> host: chunk of FreeRTOS text      */
 };
 
 /* ACK status */

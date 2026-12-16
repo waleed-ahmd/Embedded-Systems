@@ -331,6 +331,13 @@ static void diag_messages(void)
     assert(proto_parse_command(&m, &cmd) == ACK_BAD_VALUE); /* takes no payload */
     m.payload_len = 0;
     assert(proto_parse_command(&m, &cmd) == ACK_OK);
+    m.type = MSG_GET_RUNTIME_STATS;
+    assert(proto_parse_command(&m, &cmd) == ACK_OK);
+    m.payload_len = 1;
+    assert(proto_parse_command(&m, &cmd) == ACK_BAD_VALUE);
+    m.type = MSG_RUNTIME_STATS;
+    assert(proto_parse_command(&m, &cmd) == ACK_BAD_TYPE);
+    m.payload_len = 0;
 
     diag_t d = {.latency_max_us = 41000, .latency_samples = 7, .load_on = 1, .reset_reason = 6};
     d.stack_free[DIAG_TASK_LOAD] = 900;

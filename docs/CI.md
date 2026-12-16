@@ -8,11 +8,12 @@ Pull requests and manual workflow dispatches run two workflows on Ubuntu 24.04. 
 | --- | --- | --- |
 | Firmware (simulated) | ESP-IDF build, all LEDs, simulated sensors, short test loans | Required |
 | Firmware (physical) | ESP-IDF build, all LEDs, real GPIO/ISR code, standard two-hour loans | Required |
-| Native tests and coverage | GCC strict warnings, ASan/UBSan, loan manager and protocol assertions, host codec test, gcovr reports | Required |
+| Firmware (wifi) | ESP-IDF build with physical configuration and dummy Wi-Fi credentials | Required |
+| Native tests and coverage | GCC strict warnings, ASan/UBSan, loan manager and protocol assertions, host codec/database/measurement tests, mocked socket and controller tests, gcovr reports | Required |
 | Cppcheck | Portable C and tests; advisory inspection of firmware without SDK headers | Required (portable analysis only) |
 | C formatting | clang-format 18, Allman braces | Advisory until baseline formatting is committed |
 
-Firmware builds use the official `espressif/idf:v6.1` release tag, selected because the uploaded sdkconfig identifies ESP-IDF 6.1.0. Confirm `idf.py --version` locally. The version tag is not an immutable digest; if tighter reproducibility is needed, pin the verified image digest. Both builds retain the checked-in sdkconfig and alter only the CI checkout's config.h (not your GPIO assignments). They intentionally enable all LEDs to compile all output paths. The physical-mode artifact is not a hardware-verified release: check GPIO wiring, LED settings and configuration before flashing any artifact.
+Firmware builds use the official `espressif/idf:v6.1` release tag, selected because the uploaded sdkconfig identifies ESP-IDF 6.1.0. Confirm `idf.py --version` locally. The version tag is not an immutable digest; if tighter reproducibility is needed, pin the verified image digest. All three builds retain the checked-in sdkconfig and alter only the CI checkout's config.h (not your GPIO assignments). They intentionally enable all LEDs to compile all output paths. The physical-mode artifact is not a hardware-verified release: check GPIO wiring, LED settings and configuration before flashing any artifact.
 
 ## Run locally
 
@@ -42,7 +43,7 @@ The Stage 3 baseline mixes brace styles. To avoid a large unrelated source diff,
 
 1. Push the CI files and open the Actions tab. Confirm both workflows run and inspect each job's logs.
 2. Go to Settings > Branches > Add branch protection rule (or Settings > Rules > Rulesets, if available). Target `main` or your actual default branch.
-3. Require a pull request before merging and one approval, and require status checks to pass. Select the observed check names for both firmware modes, Native tests and coverage, and Cppcheck. Do not select C formatting until it is blocking. Enable up-to-date branches if suitable for your team's workflow.
+3. Require a pull request before merging and one approval, and require status checks to pass. Select the observed check names for all three firmware modes, Native tests and coverage, and Cppcheck. Do not select C formatting until it is blocking. Enable up-to-date branches if suitable for your team's workflow.
 4. Disable force pushes and deletion. Save. Test with a pull request. Availability of these settings depends on repository permissions and plan.
 
 A Git patch cannot change server-side repository settings. If branch protection is unavailable, use pull requests and require teammates to verify the checks manually.

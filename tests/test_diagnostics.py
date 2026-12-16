@@ -11,6 +11,7 @@ STUBS = {
 #include <stddef.h>
 #include <pthread.h>
 #define pdTRUE 1
+#define configMAX_TASK_NAME_LEN 16
 #define pdMS_TO_TICKS(x) (x)
 #define portMAX_DELAY 0xffffffff
 #define IRAM_ATTR
@@ -28,6 +29,8 @@ enum {eRunning};
 TaskHandle_t xTaskGetIdleTaskHandleForCore(int);
 void vTaskGetInfo(TaskHandle_t,TaskStatus_t*,int,int);
 void vTaskDelay(unsigned);
+unsigned uxTaskGetNumberOfTasks(void);
+void vTaskGetRunTimeStats(char *);
 ''',
     'driver/gpio.h': '''
 #pragma once
@@ -51,6 +54,7 @@ HARNESS = r'''
 #include "driver/gpio.h"
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
 static int64_t now;
 static int level;
 int64_t esp_timer_get_time(void) { return now; }
@@ -61,6 +65,14 @@ TaskHandle_t xTaskGetIdleTaskHandleForCore(int n) { (void)n; return NULL; }
 void vTaskGetInfo(TaskHandle_t t,TaskStatus_t *s,int b,int e)
 { (void)t; (void)b; (void)e; *s=(TaskStatus_t){0}; }
 void vTaskDelay(unsigned ticks) { (void)ticks; }
+static unsigned task_count = 8, format_calls;
+static bool format_ok = true;
+unsigned uxTaskGetNumberOfTasks(void) { return task_count; }
+void vTaskGetRunTimeStats(char *out)
+{
+    ++format_calls;
+    if (format_ok) strcpy(out, "sensor\t123\t5%\r\n");
+}
 
 int main(void)
 {
@@ -114,6 +126,17 @@ int main(void)
     assert(figures.latency_samples == before+2 && figures.latency_misses == 1);
     assert(figures.latency_last_us == 100001 && figures.latency_max_us == 100001);
     puts("PASS: timing GPIO overlap, queued edges, bounce expiry, wrap and coherent deadline counters");
+    const char *report;
+    assert(diag_runtime_stats(&report) == 0 && report == NULL && format_calls == 0);
+    now = 1000000; /* a fresh boot for cumulative statistics */
+    size_t n = diag_runtime_stats(&report);
+    assert(format_calls == 1 && n == strlen("sensor\t123\t5%\r\n"));
+    assert(strcmp(report, "sensor\t123\t5%\r\n") == 0);
+    format_ok = false;
+    assert(diag_runtime_stats(&report) == 0 && report == NULL && format_calls == 2);
+    task_count = 49;
+    assert(diag_runtime_stats(&report) == 0 && report == NULL && format_calls == 2);
+    puts("PASS: named FreeRTOS formatter, empty report and task-count guard");
     return 0;
 }
 '''

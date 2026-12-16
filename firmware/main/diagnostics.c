@@ -2,6 +2,7 @@
 #include "config.h"
 
 #include <stdatomic.h>
+#include <string.h>
 #include "driver/gpio.h"
 #include "esp_err.h"
 #include "esp_system.h"
@@ -141,6 +142,34 @@ void diag_collect(diag_t *out)
             out->stack_free[i] = (uint16_t)info.usStackHighWaterMark; /* bytes in ESP-IDF */
         }
     }
+}
+
+size_t diag_runtime_stats(const char **report)
+{
+    /* ESP-IDF's legacy formatter takes no buffer length. The fixed station
+     * has far fewer than 48 tasks, including Wi-Fi/system tasks. Allow ample
+     * extra rows for transient SDK tasks and refuse unexpectedly large sets.
+     * Keep this buffer off the communication task's stack. */
+    static char buffer[RUNTIME_STATS_MAX_BYTES];
+    enum { TASK_LIMIT = 48 };
+    _Static_assert(TASK_LIMIT * (configMAX_TASK_NAME_LEN + 48) < sizeof buffer,
+                   "runtime statistics buffer too small");
+    *report = NULL;
+    /* The configured 32-bit microsecond clock is only valid before wrap. */
+    if (esp_timer_get_time() >= UINT32_MAX || uxTaskGetNumberOfTasks() > TASK_LIMIT)
+    {
+        return 0;
+    }
+    memset(buffer, 0, sizeof buffer);
+    vTaskGetRunTimeStats(buffer); /* explicitly required for the resource slide */
+    const char *end = memchr(buffer, '\0', sizeof buffer);
+    if (!end || end == buffer || esp_timer_get_time() >= UINT32_MAX ||
+        uxTaskGetNumberOfTasks() > TASK_LIMIT)
+    {
+        return 0;
+    }
+    *report = buffer;
+    return (size_t)(end - buffer);
 }
 
 void diag_set_load(bool on)

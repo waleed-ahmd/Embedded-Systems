@@ -88,7 +88,7 @@ assert list(reader.feed(c_frame)) == [c_frame[:-1]]
 print("codec matches the C implementation; bounded receiver recovers after oversized frames")
 
 # An incompatible firmware version must not mark the link up or parse a STATUS.
-from serial_client import Link
+from serial_client import Link, RuntimeReport
 logs = []
 link = Link.__new__(Link)
 link.on_log = logs.append
@@ -108,6 +108,7 @@ link.last_seq = None
 link.status = None
 link.status_time = 0.0
 link.diag = None
+link.runtime_report = RuntimeReport()
 link.acks = queue.Queue()
 transitions = []
 link.on_link = lambda state, detail: transitions.append((state, link.status))
@@ -138,6 +139,62 @@ receive(STATUS, 6, reboot)
 assert link.up and link.status['boot_id'] == 56
 assert transitions[-2] == ('down', None) and not seen[-1][1]
 print('PASS: fresh STATUS required after disconnect and boot change')
+
+# Runtime reports are bounded and matched to the command, not the frame seq.
+from protocol import RUNTIME_STATS
+report = b"sensor\t123\t5%\r\n" * 20
+def chunk(request, offset):
+    return struct.pack("<HHH", request, offset, len(report)) + report[offset:offset+122]
+
+link.runtime_report.start(42)
+receive(RUNTIME_STATS, 7, chunk(41, 0))  # stale request
+assert link.runtime_report.text() is None
+receive(RUNTIME_STATS, 8, chunk(42, 0))
+receive(RUNTIME_STATS, 9, chunk(42, 244))  # missing second chunk
+assert link.runtime_report.text() is None
+# A retry begins at offset zero, replacing the partial report.
+for i, offset in enumerate(range(0, len(report), 122)):
+    receive(RUNTIME_STATS, 10 + i, chunk(42, offset))
+assert link.runtime_report.text() == report.decode("ascii")
+receive(RUNTIME_STATS, 20, struct.pack("<HHH", 42, 0, 4096) + b"x")
+assert link.runtime_report.text() is None
+for i, offset in enumerate(range(0, len(report), 122)):
+    receive(RUNTIME_STATS, 21 + i, chunk(42, offset))
+assert link.runtime_report.text() == report.decode("ascii")
+link._set_up(False, "disconnected")
+assert link.runtime_report.text() is None
+receive(RUNTIME_STATS, 30, chunk(42, 0))
+assert link.runtime_report.text() is None
+print("PASS: runtime reports reject stale, missing and oversized chunks; reconnect clears report")
+
+# Exercise the CLI and real Link.send with a deterministic fake device.
+from agent import handle
+from protocol import GET_RUNTIME_STATS, ACK_OK
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import threading
+link.send_lock = threading.Lock()
+link.seq_lock = threading.Lock()
+link.seq = 80
+link.stats.update(retries=0, timeouts=0)
+def reply(frame, complete=True):
+    _, mtype, request, payload = frame_decode(frame[:-1])
+    assert mtype == GET_RUNTIME_STATS and payload == b""
+    for i, offset in enumerate(range(0, len(report), 122)):
+        if complete or i != 1:
+            receive(RUNTIME_STATS, 100+i, chunk(request, offset))
+    receive(ACK, 110, struct.pack("<HB", request, ACK_OK))
+
+with TemporaryDirectory() as temporary:
+    path = Path(temporary) / "cpu.txt"
+    link.write = reply
+    handle(link, ["runtime", str(path)])
+    assert path.read_bytes() == report
+    missing = Path(temporary) / "incomplete.txt"
+    link.write = lambda frame: reply(frame, complete=False)
+    handle(link, ["runtime", str(missing)])
+    assert not missing.exists()
+print("PASS: CLI saves only a complete ACKed report")
 
 # A TCP peer which accepts but never sends a STATUS, or later goes silent,
 # must be reopened. ACK traffic cannot keep the connection fresh.

@@ -1,8 +1,9 @@
 # Host protocol
 
-How the laptop and the station talk over the FireBeetle's USB serial port
-(UART0, 115200 8N1). The framing is copied from the L15 lab. The firmware side is
-`firmware/main/proto.c` and `communication.c`. The laptop side is `host/agent.py`.
+How the laptop and station exchange the same binary protocol over USB serial
+(UART0, 115200 8N1) or optional Wi-Fi TCP (port 5555). The framing follows the
+Lecture 15 approach. Firmware: `proto.c`, `communication.c`, `wifi_transport.c`.
+Host: `protocol.py`, `serial_client.py`, shared by the CLI, dashboard and measurement runner.
 
 ## Frames
 
@@ -17,7 +18,7 @@ wire = COBS( version(1) type(1) seq(2) payload(0..128) crc(2) ) 0x00
 - Every multi-byte field is little-endian and written byte by byte, never as a C struct.
 - `version` is 3. The station refuses any other version with `ACK_BAD_VERSION`.
 - Each side numbers its own frames with `seq`. The station uses one counter for
-  everything it sends, so a gap in the numbers means frames were lost or the station restarted.
+  everything it sends, so a discontinuity can indicate frame loss, transport changes or a restart.
 
 Test vector, checked by both `tests/test_proto.c` and `host/test_codec.py`:
 START_CHECKOUT with seq 0x0102, session 7, borrower 101 is
@@ -65,7 +66,7 @@ pending returns are never changed. A station with no fault answers `OK`.
 | 1 | BAD_VERSION | unknown protocol version |
 | 2 | BAD_TYPE | unknown command, or SIM_BAY on a physical build |
 | 3 | BAD_VALUE | wrong length or out-of-range field (or an old session ID) |
-| 4 | BUSY | command queue full; the host waits briefly and retries |
+| 4 | BUSY | command queue full or another controller ACK is pending; host retries |
 | 5 | NOT_READY | not reconciled, station fault, a session is already open, or CLEAR_FAULT with items unaccounted for |
 | 6 | NOT_AVAILABLE | nothing left to borrow |
 | 7 | MISMATCH | wrong session ID, or a return for a borrower with no loans |
@@ -102,7 +103,7 @@ pending returns are never changed. A station with no fault answers `OK`.
 | 0 | u8 event | 1 checkout, 2 return, 3 overdue, 4 unexpected removal, 5 unexpected return, 6 reconciled, 7 session started, 8 session finished, 9 session expired, 10 return pending, 11 fault cleared |
 | 1 | u8 bay | 0–3, or 0xFF for events without a bay |
 | 2 | u8 equipment | 0 board, 1 cable, 2 none |
-| 3 | u8 late | 1 if the loan was overdue when it ended |
+| 3 | u8 late | 1 if the event timestamp is at or after the captured loan deadline |
 | 4 | u32 loan_id | |
 | 8 | u32 borrower_id | |
 | 12 | u32 session_id | |
@@ -136,15 +137,19 @@ number order, once each, and remembers the last number per `boot_id`.
 
 - The host waits 0.5 s for each ACK and sends the same frame up to 3 times.
   A retry keeps the same `seq`.
-- The station remembers the seq and type of the last command it forwarded, and
-  the answer once the controller replies. A repeat gets that ACK again and is
-  never forwarded twice, so a lost ACK can't open two sessions.
-- STATUS goes out on every change and at least every second, so a host that
-  connects or reconnects has the full picture within a second. The host reports
-  "link down" after 3 s with no frames. If the port disappears, it reopens it
-  every second (our addition; the lab agent doesn't do this).
-- Nothing in the station waits for the host. The comm task is the lowest-priority
-  application task, and it only reads its queues with a zero timeout.
+- The station remembers the transport kind, sequence, type and exact payload of
+  the last forwarded command, and its reply. A matching retry can recover the
+  ACK. Other controller commands receive BUSY while the cached command is pending.
+  The cache is not permanent and resets on reboot; session IDs and fresh STATUS
+  are additional safeguards. SIM_BAY is an idempotent setter; history, diagnostics
+  and test-control commands are handled separately.
+- STATUS goes out on changes and nominally every second; congestion or a
+  disconnected host can delay receipt. The host requires fresh STATUS and
+  invalidates readiness after 3 s without it. It retries opening a lost
+  transport every second. Silent TCP connections are also reopened.
+- The controller does not wait for the host. Communication owns the transport
+  on Core 0, below sensor/control priority (above the optional load task). Queue
+  reads are nonblocking; UART and TCP handling are isolated from the controller.
 
 ## Diagnostics
 
@@ -153,6 +158,8 @@ number order, once each, and remembers the last number per `boot_id`.
 | 0x0C | GET_DIAG | host to device | none; the device sends DIAG, then ACK |
 | 0x0D | SET_LOAD | host to device | u8 on (0 or 1): overload test task |
 | 0x0E | DIAG | device to host | 38 bytes, below |
+| 0x11 | GET_RUNTIME_STATS | host to device | none; report chunks followed by ACK |
+| 0x12 | RUNTIME_STATS | device to host | u16 request_seq, u16 offset, u16 total, 1–122 bytes of text |
 
 | Offset | Field | Meaning |
 | --- | --- | --- |
@@ -164,6 +171,16 @@ number order, once each, and remembers the last number per `boot_id`.
 | 24 | u16 × 6 | CPU use in tenths of a percent of one core since the last DIAG: sensor, controller, comm, load, idle core 0, idle core 1 |
 | 36 | u8 load_on | overload task running |
 | 37 | u8 reset_reason | `esp_reset_reason_t` of the last boot |
+
+The runtime report is the ASCII table from `vTaskGetRunTimeStats()` (no NUL
+terminator on the wire), requested only on demand. All chunks have the same
+request sequence and total byte count (1–4095), and contiguous byte offsets
+starting at zero. Each has its own normal frame sequence and CRC. ACK_OK
+follows the last chunk; an unavailable report gets ACK_NOT_READY. The host
+only displays a complete report after its matching ACK and discards partial
+reports on disconnect. An explicit retry takes a new snapshot at offset zero.
+This extension does not alter any existing version 3 payload. Older firmware
+will answer BAD_TYPE for the new command.
 
 ## Compatibility and recovery fixes
 

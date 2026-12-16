@@ -323,6 +323,7 @@ uint8_t proto_parse_command(const msg_t *m, proto_cmd_t *cmd)
     case MSG_RECONCILE:
     case MSG_CLEAR_FAULT:
     case MSG_GET_DIAG:
+    case MSG_GET_RUNTIME_STATS:
         return m->payload_len == 0 ? ACK_OK : ACK_BAD_VALUE;
     case MSG_GET_EVENTS:
         if (m->payload_len != 4)
