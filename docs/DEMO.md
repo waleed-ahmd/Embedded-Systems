@@ -56,11 +56,16 @@ results. Build the final deck after collecting the data.
 
 Flash size (actual `idf.py size`): **Pending**. Static RAM use (same report):
 **Pending**. ESP-IDF version: expected 6.1, verify actual. Specify the exact
-firmware build, measured conditions and interval. CPU is percentage of one
-core from FreeRTOS runtime counters via vTaskGetInfo, rather than a formatted
-vTaskGetRunTimeStats table; explain the distinction. Add idle core percentages
-or other tasks if measured; do not pretend these app tasks sum to total CPU.
-Do not paste guessed values into the presentation.
+firmware build, measured conditions and uptime. Fill the CPU column from the
+actual `vTaskGetRunTimeStats()` report: with the dashboard/measurement runner
+disconnected, open the agent and type `runtime cpu-runtime.txt`. The table
+contains cumulative CPU percentages across both cores; capture shortly after
+boot with a representative workload, separately from latency experiments.
+Use `diag` for free stack (bytes) and Stage 8 per-core interval CPU percentages;
+do not mix the two CPU denominators. Retain the unedited runtime file and
+record test conditions. Add idle and system tasks if useful, and do not pretend
+the app tasks alone sum to total CPU. Do not paste guessed values into the
+presentation.
 
 ## Questions every teammate should be able to answer
 

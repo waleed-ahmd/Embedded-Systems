@@ -104,12 +104,17 @@ counts, max, percentiles and misses under normal and stressed conditions.
 Measured maximum is not a universal bound.
 
 CPU and stack are reported from `vTaskGetInfo()` runtime counters and
-high-water marks, with the ESP timer as the FreeRTOS runtime clock. This is
-the structured counterpart of `vTaskGetRunTimeStats()` (the spec names the
-latter); the project avoids formatting/printing a table on the shared UART.
-State this choice explicitly and confirm with the lecturer if the named API
-itself is mandatory. Report measured per-task interval CPU %, not a guessed
-utilisation or whole-device sum. See [STAGE8.md](STAGE8.md).
+high-water marks, with the ESP timer as the FreeRTOS runtime clock. This
+retains structured per-core interval measurements for Stage 8. The CLI
+`runtime` command separately invokes the specification's
+`vTaskGetRunTimeStats()` in the communication task and transfers the actual
+formatted table in CRC-checked chunks rather than printing raw UART text.
+The formatter is diagnostic-only: take the cumulative, both-core percentage
+snapshot shortly after boot and outside timing experiments, because task
+enumeration and formatting may perturb scheduling. The 32-bit microsecond
+clock wraps after about 71 minutes; the cumulative report is refused after
+wrap. Verify the extra static RAM and communication stack usage on the final
+build. See [STAGE8.md](STAGE8.md) and [DEMO.md](DEMO.md).
 
 ## Code walkthrough
 

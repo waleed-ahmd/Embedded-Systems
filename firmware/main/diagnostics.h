@@ -26,6 +26,9 @@ void diag_output_done(uint32_t edge_us);
 void diag_register_task(int index, TaskHandle_t task);
 /* CPU load is measured since the previous call. */
 void diag_collect(diag_t *out);
+/* On-demand debug snapshot; communication task only. 0 means unavailable.
+ * The returned buffer is valid until the next call. */
+size_t diag_runtime_stats(const char **report);
 
 void diag_set_load(bool on);
 /* Watchdog test: ask a station task (DIAG_TASK_*) to stop for good. */

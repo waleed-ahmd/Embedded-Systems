@@ -158,6 +158,8 @@ number order, once each, and remembers the last number per `boot_id`.
 | 0x0C | GET_DIAG | host to device | none; the device sends DIAG, then ACK |
 | 0x0D | SET_LOAD | host to device | u8 on (0 or 1): overload test task |
 | 0x0E | DIAG | device to host | 38 bytes, below |
+| 0x11 | GET_RUNTIME_STATS | host to device | none; report chunks followed by ACK |
+| 0x12 | RUNTIME_STATS | device to host | u16 request_seq, u16 offset, u16 total, 1–122 bytes of text |
 
 | Offset | Field | Meaning |
 | --- | --- | --- |
@@ -169,6 +171,16 @@ number order, once each, and remembers the last number per `boot_id`.
 | 24 | u16 × 6 | CPU use in tenths of a percent of one core since the last DIAG: sensor, controller, comm, load, idle core 0, idle core 1 |
 | 36 | u8 load_on | overload task running |
 | 37 | u8 reset_reason | `esp_reset_reason_t` of the last boot |
+
+The runtime report is the ASCII table from `vTaskGetRunTimeStats()` (no NUL
+terminator on the wire), requested only on demand. All chunks have the same
+request sequence and total byte count (1–4095), and contiguous byte offsets
+starting at zero. Each has its own normal frame sequence and CRC. ACK_OK
+follows the last chunk; an unavailable report gets ACK_NOT_READY. The host
+only displays a complete report after its matching ACK and discards partial
+reports on disconnect. An explicit retry takes a new snapshot at offset zero.
+This extension does not alter any existing version 3 payload. Older firmware
+will answer BAD_TYPE for the new command.
 
 ## Compatibility and recovery fixes
 

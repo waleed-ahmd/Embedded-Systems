@@ -115,6 +115,36 @@ static command_type_t command_type(uint8_t msg_type)
     }
 }
 
+/* Send a read-only report as bounded CRC-protected chunks, never raw UART text.
+ * A retry takes a fresh snapshot; offset zero starts a new report on the host. */
+static void send_runtime_stats(uint16_t request)
+{
+    const char *report;
+    size_t total = diag_runtime_stats(&report);
+    if (!total)
+    {
+        send_ack(request, ACK_NOT_READY);
+        return;
+    }
+    for (size_t offset = 0; offset < total;)
+    {
+        msg_t reply = {.version = PROTO_VERSION, .type = MSG_RUNTIME_STATS, .seq = tx_seq++};
+        size_t n = total - offset;
+        if (n > MSG_MAX_PAYLOAD - RUNTIME_STATS_HEADER_LEN)
+        {
+            n = MSG_MAX_PAYLOAD - RUNTIME_STATS_HEADER_LEN;
+        }
+        put_u16(reply.payload, request);
+        put_u16(reply.payload + 2, (uint16_t)offset);
+        put_u16(reply.payload + 4, (uint16_t)total);
+        memcpy(reply.payload + RUNTIME_STATS_HEADER_LEN, report + offset, n);
+        reply.payload_len = (uint8_t)(RUNTIME_STATS_HEADER_LEN + n);
+        send_msg(&reply);
+        offset += n;
+    }
+    send_ack(request, ACK_OK);
+}
+
 static void handle(const station_queues_t *q, const msg_t *m)
 {
     if (m->type == MSG_ACK)
@@ -162,6 +192,11 @@ static void handle(const station_queues_t *q, const msg_t *m)
     {
         diag_set_load(cmd.load_on);
         send_ack(cmd.seq, ACK_OK);
+        return;
+    }
+    if (cmd.type == MSG_GET_RUNTIME_STATS)
+    {
+        send_runtime_stats(cmd.seq);
         return;
     }
     if (cmd.type == MSG_GET_DIAG)

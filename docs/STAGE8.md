@@ -191,7 +191,7 @@ bounce, shared locks and Wi-Fi activity still matter.
 | Wi-Fi off / on with active loan | Same boot, overdue locally, recover events | Pending |
 | USB fallback after TCP closure | Fresh status and working command | Pending |
 | Watchdog test (test station only) | New boot ID/reset reason, safe reconciliation | Pending |
-| Flash/RAM/stack/CPU | idf.py size, stack and CPU observations retained | Pending |
+| Flash/RAM/stack/CPU | idf.py size, DIAG stack/interval CPU, and separate `runtime cpu-runtime.txt` capture from vTaskGetRunTimeStats() | Pending |
 
 For the watchdog, use the existing agent's `hang controller` on an isolated
 station with no active loans and FAULT_INJECTION enabled; inspect the new

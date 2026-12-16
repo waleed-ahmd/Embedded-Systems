@@ -110,6 +110,11 @@ including the 30 ms debounce.
 - **Firmware's own figures:** `diag` in the host agent prints the last and worst
   latency, the number of samples and misses, CPU load per task since the previous
   `diag`, free stack and the last reset reason.
+- **Required CPU resource table:** type `runtime cpu-runtime.txt` in the same
+  agent to show and save the actual `vTaskGetRunTimeStats()` output (use a new
+  filename for each capture). Run separately from latency tests, shortly after
+  boot, and record the workload. This is cumulative CPU use across both cores,
+  unlike the interval/per-core percentages from `diag`.
 - **Overload test:** type `load on`, keep working the switches, then run `diag`
   again. The nominal load task duty cycle is about 90 % when not pre-empted;
   check actual CPU and measured misses instead of assuming they are zero.

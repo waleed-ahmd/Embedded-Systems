@@ -1,0 +1,658 @@
+diff --git a/README.md b/README.md
+index 3360ae9..d2f8bba 100644
+--- a/README.md
++++ b/README.md
+@@ -110,6 +110,11 @@ including the 30 ms debounce.
+ - **Firmware's own figures:** `diag` in the host agent prints the last and worst
+   latency, the number of samples and misses, CPU load per task since the previous
+   `diag`, free stack and the last reset reason.
++- **Required CPU resource table:** type `runtime cpu-runtime.txt` in the same
++  agent to show and save the actual `vTaskGetRunTimeStats()` output (use a new
++  filename for each capture). Run separately from latency tests, shortly after
++  boot, and record the workload. This is cumulative CPU use across both cores,
++  unlike the interval/per-core percentages from `diag`.
+ - **Overload test:** type `load on`, keep working the switches, then run `diag`
+   again. The nominal load task duty cycle is about 90 % when not pre-empted;
+   check actual CPU and measured misses instead of assuming they are zero.
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 50f06e5..119fffb 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -104,12 +104,17 @@ counts, max, percentiles and misses under normal and stressed conditions.
+ Measured maximum is not a universal bound.
+ 
+ CPU and stack are reported from `vTaskGetInfo()` runtime counters and
+-high-water marks, with the ESP timer as the FreeRTOS runtime clock. This is
+-the structured counterpart of `vTaskGetRunTimeStats()` (the spec names the
+-latter); the project avoids formatting/printing a table on the shared UART.
+-State this choice explicitly and confirm with the lecturer if the named API
+-itself is mandatory. Report measured per-task interval CPU %, not a guessed
+-utilisation or whole-device sum. See [STAGE8.md](STAGE8.md).
++high-water marks, with the ESP timer as the FreeRTOS runtime clock. This
++retains structured per-core interval measurements for Stage 8. The CLI
++`runtime` command separately invokes the specification's
++`vTaskGetRunTimeStats()` in the communication task and transfers the actual
++formatted table in CRC-checked chunks rather than printing raw UART text.
++The formatter is diagnostic-only: take the cumulative, both-core percentage
++snapshot shortly after boot and outside timing experiments, because task
++enumeration and formatting may perturb scheduling. The 32-bit microsecond
++clock wraps after about 71 minutes; the cumulative report is refused after
++wrap. Verify the extra static RAM and communication stack usage on the final
++build. See [STAGE8.md](STAGE8.md) and [DEMO.md](DEMO.md).
+ 
+ ## Code walkthrough
+ 
+diff --git a/docs/DEMO.md b/docs/DEMO.md
+index 2444f22..a56b88c 100644
+--- a/docs/DEMO.md
++++ b/docs/DEMO.md
+@@ -56,11 +56,16 @@ results. Build the final deck after collecting the data.
+ 
+ Flash size (actual `idf.py size`): **Pending**. Static RAM use (same report):
+ **Pending**. ESP-IDF version: expected 6.1, verify actual. Specify the exact
+-firmware build, measured conditions and interval. CPU is percentage of one
+-core from FreeRTOS runtime counters via vTaskGetInfo, rather than a formatted
+-vTaskGetRunTimeStats table; explain the distinction. Add idle core percentages
+-or other tasks if measured; do not pretend these app tasks sum to total CPU.
+-Do not paste guessed values into the presentation.
++firmware build, measured conditions and uptime. Fill the CPU column from the
++actual `vTaskGetRunTimeStats()` report: with the dashboard/measurement runner
++disconnected, open the agent and type `runtime cpu-runtime.txt`. The table
++contains cumulative CPU percentages across both cores; capture shortly after
++boot with a representative workload, separately from latency experiments.
++Use `diag` for free stack (bytes) and Stage 8 per-core interval CPU percentages;
++do not mix the two CPU denominators. Retain the unedited runtime file and
++record test conditions. Add idle and system tasks if useful, and do not pretend
++the app tasks alone sum to total CPU. Do not paste guessed values into the
++presentation.
+ 
+ ## Questions every teammate should be able to answer
+ 
+diff --git a/docs/PROTOCOL.md b/docs/PROTOCOL.md
+index f7e7ff5..7b462dd 100644
+--- a/docs/PROTOCOL.md
++++ b/docs/PROTOCOL.md
+@@ -158,6 +158,8 @@ number order, once each, and remembers the last number per `boot_id`.
+ | 0x0C | GET_DIAG | host to device | none; the device sends DIAG, then ACK |
+ | 0x0D | SET_LOAD | host to device | u8 on (0 or 1): overload test task |
+ | 0x0E | DIAG | device to host | 38 bytes, below |
++| 0x11 | GET_RUNTIME_STATS | host to device | none; report chunks followed by ACK |
++| 0x12 | RUNTIME_STATS | device to host | u16 request_seq, u16 offset, u16 total, 1–122 bytes of text |
+ 
+ | Offset | Field | Meaning |
+ | --- | --- | --- |
+@@ -170,6 +172,16 @@ number order, once each, and remembers the last number per `boot_id`.
+ | 36 | u8 load_on | overload task running |
+ | 37 | u8 reset_reason | `esp_reset_reason_t` of the last boot |
+ 
++The runtime report is the ASCII table from `vTaskGetRunTimeStats()` (no NUL
++terminator on the wire), requested only on demand. All chunks have the same
++request sequence and total byte count (1–4095), and contiguous byte offsets
++starting at zero. Each has its own normal frame sequence and CRC. ACK_OK
++follows the last chunk; an unavailable report gets ACK_NOT_READY. The host
++only displays a complete report after its matching ACK and discards partial
++reports on disconnect. An explicit retry takes a new snapshot at offset zero.
++This extension does not alter any existing version 3 payload. Older firmware
++will answer BAD_TYPE for the new command.
++
+ ## Compatibility and recovery fixes
+ 
+ Protocol version 3 combines four bays and event replay with the Stage 5 safety
+diff --git a/docs/STAGE8.md b/docs/STAGE8.md
+index 47d24e1..f3937d0 100644
+--- a/docs/STAGE8.md
++++ b/docs/STAGE8.md
+@@ -191,7 +191,7 @@ bounce, shared locks and Wi-Fi activity still matter.
+ | Wi-Fi off / on with active loan | Same boot, overdue locally, recover events | Pending |
+ | USB fallback after TCP closure | Fresh status and working command | Pending |
+ | Watchdog test (test station only) | New boot ID/reset reason, safe reconciliation | Pending |
+-| Flash/RAM/stack/CPU | idf.py size, stack and CPU observations retained | Pending |
++| Flash/RAM/stack/CPU | idf.py size, DIAG stack/interval CPU, and separate `runtime cpu-runtime.txt` capture from vTaskGetRunTimeStats() | Pending |
+ 
+ For the watchdog, use the existing agent's `hang controller` on an isolated
+ station with no active loans and FAULT_INJECTION enabled; inspect the new
+diff --git a/docs/SUBMISSION.md b/docs/SUBMISSION.md
+index 3156ce7..609211d 100644
+--- a/docs/SUBMISSION.md
++++ b/docs/SUBMISSION.md
+@@ -30,7 +30,9 @@ complete here.
+ - [ ] Build/flash exact demo commit; test all bays and LEDs.
+ - [ ] Demonstrate checkout/return and overdue, invalid movement, reconnect.
+ - [ ] Collect Stage 8 raw CSVs and summary graphs with actual conditions.
+-- [ ] Save idf.py size/size-components and task CPU and free-stack figures.
++- [ ] Save idf.py size/size-components, actual `vTaskGetRunTimeStats()` output
++      (`runtime cpu-runtime.txt` in the agent) and `diag` free-stack figures.
++      Verify the communication stack headroom after requesting the runtime table.
+ - [ ] Fill presentation with real results; use resource slide in DEMO.md.
+ - [ ] Rehearse 15 minutes; each team member can explain any module.
+ - [ ] Confirm submission deadline and lecturer access to GitHub.
+diff --git a/firmware/main/communication.c b/firmware/main/communication.c
+index ef51e4b..95d7403 100644
+--- a/firmware/main/communication.c
++++ b/firmware/main/communication.c
+@@ -115,6 +115,36 @@ static command_type_t command_type(uint8_t msg_type)
+     }
+ }
+ 
++/* Send a read-only report as bounded CRC-protected chunks, never raw UART text.
++ * A retry takes a fresh snapshot; offset zero starts a new report on the host. */
++static void send_runtime_stats(uint16_t request)
++{
++    const char *report;
++    size_t total = diag_runtime_stats(&report);
++    if (!total)
++    {
++        send_ack(request, ACK_NOT_READY);
++        return;
++    }
++    for (size_t offset = 0; offset < total;)
++    {
++        msg_t reply = {.version = PROTO_VERSION, .type = MSG_RUNTIME_STATS, .seq = tx_seq++};
++        size_t n = total - offset;
++        if (n > MSG_MAX_PAYLOAD - RUNTIME_STATS_HEADER_LEN)
++        {
++            n = MSG_MAX_PAYLOAD - RUNTIME_STATS_HEADER_LEN;
++        }
++        put_u16(reply.payload, request);
++        put_u16(reply.payload + 2, (uint16_t)offset);
++        put_u16(reply.payload + 4, (uint16_t)total);
++        memcpy(reply.payload + RUNTIME_STATS_HEADER_LEN, report + offset, n);
++        reply.payload_len = (uint8_t)(RUNTIME_STATS_HEADER_LEN + n);
++        send_msg(&reply);
++        offset += n;
++    }
++    send_ack(request, ACK_OK);
++}
++
+ static void handle(const station_queues_t *q, const msg_t *m)
+ {
+     if (m->type == MSG_ACK)
+@@ -164,6 +194,11 @@ static void handle(const station_queues_t *q, const msg_t *m)
+         send_ack(cmd.seq, ACK_OK);
+         return;
+     }
++    if (cmd.type == MSG_GET_RUNTIME_STATS)
++    {
++        send_runtime_stats(cmd.seq);
++        return;
++    }
+     if (cmd.type == MSG_GET_DIAG)
+     {
+         diag_t figures;
+diff --git a/firmware/main/diagnostics.c b/firmware/main/diagnostics.c
+index acf3a6e..5face72 100644
+--- a/firmware/main/diagnostics.c
++++ b/firmware/main/diagnostics.c
+@@ -2,6 +2,7 @@
+ #include "config.h"
+ 
+ #include <stdatomic.h>
++#include <string.h>
+ #include "driver/gpio.h"
+ #include "esp_err.h"
+ #include "esp_system.h"
+@@ -143,6 +144,34 @@ void diag_collect(diag_t *out)
+     }
+ }
+ 
++size_t diag_runtime_stats(const char **report)
++{
++    /* ESP-IDF's legacy formatter takes no buffer length. The fixed station
++     * has far fewer than 48 tasks, including Wi-Fi/system tasks. Allow ample
++     * extra rows for transient SDK tasks and refuse unexpectedly large sets.
++     * Keep this buffer off the communication task's stack. */
++    static char buffer[RUNTIME_STATS_MAX_BYTES];
++    enum { TASK_LIMIT = 48 };
++    _Static_assert(TASK_LIMIT * (configMAX_TASK_NAME_LEN + 48) < sizeof buffer,
++                   "runtime statistics buffer too small");
++    *report = NULL;
++    /* The configured 32-bit microsecond clock is only valid before wrap. */
++    if (esp_timer_get_time() >= UINT32_MAX || uxTaskGetNumberOfTasks() > TASK_LIMIT)
++    {
++        return 0;
++    }
++    memset(buffer, 0, sizeof buffer);
++    vTaskGetRunTimeStats(buffer); /* explicitly required for the resource slide */
++    const char *end = memchr(buffer, '\0', sizeof buffer);
++    if (!end || end == buffer || esp_timer_get_time() >= UINT32_MAX ||
++        uxTaskGetNumberOfTasks() > TASK_LIMIT)
++    {
++        return 0;
++    }
++    *report = buffer;
++    return (size_t)(end - buffer);
++}
++
+ void diag_set_load(bool on)
+ {
+     atomic_store(&load_on, on);
+diff --git a/firmware/main/diagnostics.h b/firmware/main/diagnostics.h
+index bbbf0b7..1ddea98 100644
+--- a/firmware/main/diagnostics.h
++++ b/firmware/main/diagnostics.h
+@@ -26,6 +26,9 @@ void diag_output_done(uint32_t edge_us);
+ void diag_register_task(int index, TaskHandle_t task);
+ /* CPU load is measured since the previous call. */
+ void diag_collect(diag_t *out);
++/* On-demand debug snapshot; communication task only. 0 means unavailable.
++ * The returned buffer is valid until the next call. */
++size_t diag_runtime_stats(const char **report);
+ 
+ void diag_set_load(bool on);
+ /* Watchdog test: ask a station task (DIAG_TASK_*) to stop for good. */
+diff --git a/firmware/main/proto.c b/firmware/main/proto.c
+index 2a7e7e0..7ab6cc5 100644
+--- a/firmware/main/proto.c
++++ b/firmware/main/proto.c
+@@ -323,6 +323,7 @@ uint8_t proto_parse_command(const msg_t *m, proto_cmd_t *cmd)
+     case MSG_RECONCILE:
+     case MSG_CLEAR_FAULT:
+     case MSG_GET_DIAG:
++    case MSG_GET_RUNTIME_STATS:
+         return m->payload_len == 0 ? ACK_OK : ACK_BAD_VALUE;
+     case MSG_GET_EVENTS:
+         if (m->payload_len != 4)
+diff --git a/firmware/main/proto.h b/firmware/main/proto.h
+index 1d09936..1a11c86 100644
+--- a/firmware/main/proto.h
++++ b/firmware/main/proto.h
+@@ -26,6 +26,8 @@
+ #define EVENT_LEN 32
+ #define EVENT_REPLAY_BATCH 16 /* events sent for one GET_EVENTS */
+ #define DIAG_LEN 38
++#define RUNTIME_STATS_MAX_BYTES 4096 /* including the terminating NUL, not sent */
++#define RUNTIME_STATS_HEADER_LEN 6 /* request seq, offset, total length: u16 each */
+ 
+ /* Order of the tasks in DIAG. The first DIAG_STACK_COUNT also report free stack. */
+ enum
+@@ -66,6 +68,8 @@ enum
+     MSG_DIAG = 0x0E,              /* device -> host: timing and resource figures */
+     MSG_GET_EVENTS = 0x0F,        /* host -> device: u32 last event number it has */
+     MSG_TEST_HANG = 0x10,         /* host -> device: u8 task, watchdog test       */
++    MSG_GET_RUNTIME_STATS = 0x11, /* host -> device: no payload                  */
++    MSG_RUNTIME_STATS = 0x12,     /* device -> host: chunk of FreeRTOS text      */
+ };
+ 
+ /* ACK status */
+diff --git a/host/agent.py b/host/agent.py
+index 5cc27b4..233fe8c 100644
+--- a/host/agent.py
++++ b/host/agent.py
+@@ -18,13 +18,14 @@ Type at the prompt:   status                 bays, loans and the open session
+                       sim <bay> in|out       simulated builds only, e.g. sim B01 out
+                       demo                   two borrowers take and return two items each
+                       stats                  link statistics
++                      runtime [file]         FreeRTOS CPU report (optionally save)
+                       help, quit
+ 
+ The device keeps working without us.
+ """
+ import argparse, struct, sys, time
+ 
+-from protocol import (ACK_OK, BAYS, CLEAR_FAULT, GET_DIAG, SET_LOAD, diag_text, GET_EVENTS, TEST_HANG, events_payload, EQUIPMENT, EVENTS, FINISH_SESSION, GET_STATUS,
++from protocol import (ACK_OK, BAYS, CLEAR_FAULT, GET_DIAG, GET_RUNTIME_STATS, SET_LOAD, diag_text, GET_EVENTS, TEST_HANG, events_payload, EQUIPMENT, EVENTS, FINISH_SESSION, GET_STATUS,
+                       MODES, RECONCILE, SET_LOAN_DURATION, SIM_BAY, START_CHECKOUT, START_RETURN,
+                       ack_text as protocol_ack_text, finish_payload, loan_duration_payload,
+                       parse_bay, session_payload, sim_bay_payload)
+@@ -157,7 +158,7 @@ def demo(link):
+ 
+ HELP = ("commands: status, reconcile, checkout <borrower>, return <borrower>, finish,\n"
+         "          duration <seconds>, clearfault, sim <bay> in|out, demo, stats,\n"
+-        "          diag, load on|off,\n"
++        "          diag, runtime [file], load on|off,\n"
+         "          events [after], hang sensor|controller|comm, help, quit")
+ 
+ 
+@@ -182,6 +183,22 @@ def handle(link, words):
+     elif cmd == "diag":
+         if command(link, GET_DIAG):
+             print(diag_text(link.diag))
++    elif cmd == "runtime" and len(words) <= 2:
++        if command(link, GET_RUNTIME_STATS):
++            report = link.runtime_report.text()
++            if report is None:
++                print("Incomplete runtime statistics; try again.")
++            else:
++                print("FreeRTOS runtime statistics (cumulative since boot):")
++                print("Task name       Runtime count   CPU %")
++                print(report, end="" if report.endswith("\n") else "\n")
++                if len(words) == 2:
++                    try:
++                        with open(words[1], "x", encoding="ascii", newline="") as output:
++                            output.write(report)
++                        print(f"Saved {words[1]}")
++                    except (OSError, UnicodeError) as err:
++                        print(f"Cannot save runtime statistics: {err}")
+     elif cmd == "load" and len(words) == 2 and words[1] in ("on", "off"):
+         command(link, SET_LOAD, bytes([words[1] == "on"]))
+     elif cmd == "events" and len(words) <= 2:
+diff --git a/host/protocol.py b/host/protocol.py
+index 15c1cfe..4699762 100644
+--- a/host/protocol.py
++++ b/host/protocol.py
+@@ -19,6 +19,8 @@ START_RETURN, FINISH_SESSION, SIM_BAY = 0x07, 0x08, 0x09
+ SET_LOAN_DURATION, CLEAR_FAULT = 0x0A, 0x0B
+ GET_DIAG, SET_LOAD, DIAG = 0x0C, 0x0D, 0x0E
+ GET_EVENTS, TEST_HANG = 0x0F, 0x10
++GET_RUNTIME_STATS, RUNTIME_STATS = 0x11, 0x12
++RUNTIME_STATS_MAX_BYTES = 4096
+ EVENT_REPLAY_BATCH = 16             # most events one GET_EVENTS returns (proto.h)
+ 
+ # ACK status
+diff --git a/host/serial_client.py b/host/serial_client.py
+index 78d7501..68d0995 100644
+--- a/host/serial_client.py
++++ b/host/serial_client.py
+@@ -19,7 +19,8 @@ import threading
+ import time
+ 
+ from protocol import ACK, ACK_BUSY, DIAG, EVENT, STATUS, frame_encode, frame_decode, parse_ack, \
+-    parse_diag, parse_event, parse_status, FRAME_MAX_BODY, VERSION
++    parse_diag, parse_event, parse_status, FRAME_MAX_BODY, VERSION, GET_RUNTIME_STATS, \
++    RUNTIME_STATS, RUNTIME_STATS_MAX_BYTES
+ 
+ BAUD = 115200
+ RETRIES = 3
+@@ -61,6 +62,46 @@ class FrameReader:
+                     self.buf.append(b)
+ 
+ 
++class RuntimeReport:
++    """Bounded, request-matched reassembly. A missing chunk cannot yield a table."""
++
++    def __init__(self):
++        self.lock = threading.Lock()
++        self.start(None)
++
++    def start(self, request):
++        with self.lock:
++            self.request = request
++            self.total = 0
++            self.data = bytearray()
++
++    def feed(self, payload):
++        request, offset, total = struct.unpack_from("<HHH", payload)
++        chunk = payload[6:]
++        with self.lock:
++            if request != self.request:
++                return
++            if (not 0 < total < RUNTIME_STATS_MAX_BYTES or not 1 <= len(chunk) <= 122
++                    or offset + len(chunk) > total or not chunk.isascii()):
++                self.data.clear()
++                self.total = 0
++                raise ValueError("invalid runtime stats length")
++            if offset == 0:
++                self.total = total
++                self.data.clear()
++            if total != self.total or offset != len(self.data):
++                self.data.clear()
++                self.total = 0
++                raise ValueError("missing runtime stats chunk")
++            self.data.extend(chunk)
++
++    def text(self):
++        with self.lock:
++            if self.total and len(self.data) == self.total:
++                return self.data.decode("ascii")
++            return None
++
++
+ class Link:
+     def __init__(self, port, corrupt=0.0, on_status=None, on_event=None, on_link=None,
+                  on_log=None, wait_for_port=False):
+@@ -80,6 +121,7 @@ class Link:
+         self.status = None                # latest parsed STATUS
+         self.status_time = 0.0            # host time it arrived
+         self.diag = None                  # latest parsed DIAG, sent before its ACK
++        self.runtime_report = RuntimeReport()
+         self.last_rx = 0.0
+         self.up = False
+         self.last_seq = None
+@@ -109,6 +151,7 @@ class Link:
+         self.status = None
+         self.status_time = 0.0
+         self.diag = None
++        self.runtime_report.start(None)
+ 
+     def _set_up(self, up, detail=""):
+         if not up:
+@@ -197,6 +240,8 @@ class Link:
+                 self._set_up(True)
+             elif mtype == DIAG:
+                 self.diag = parse_diag(payload)
++            elif mtype == RUNTIME_STATS:
++                self.runtime_report.feed(payload)
+             elif mtype == EVENT:
+                 self.on_event(parse_event(payload))
+         except (ValueError, struct.error):
+@@ -236,8 +281,11 @@ class Link:
+                 if attempt > 1:
+                     self.stats["retries"] += 1
+                     self.on_log(f"no ACK for seq {seq}, sending it again ({attempt}/{RETRIES})")
++                if mtype == GET_RUNTIME_STATS:
++                    self.runtime_report.start(seq)
+                 self.write(frame)
+-                deadline = time.time() + ACK_TIMEOUT_S
++                # A formatted multi-frame report can take longer than a normal ACK.
++                deadline = time.time() + (2.0 if mtype == GET_RUNTIME_STATS else ACK_TIMEOUT_S)
+                 while time.time() < deadline:
+                     try:
+                         acked, status = self.acks.get(timeout=max(0.0, deadline - time.time()))
+diff --git a/host/test_codec.py b/host/test_codec.py
+index b002387..8b326bf 100644
+--- a/host/test_codec.py
++++ b/host/test_codec.py
+@@ -88,7 +88,7 @@ assert list(reader.feed(c_frame)) == [c_frame[:-1]]
+ print("codec matches the C implementation; bounded receiver recovers after oversized frames")
+ 
+ # An incompatible firmware version must not mark the link up or parse a STATUS.
+-from serial_client import Link
++from serial_client import Link, RuntimeReport
+ logs = []
+ link = Link.__new__(Link)
+ link.on_log = logs.append
+@@ -108,6 +108,7 @@ link.last_seq = None
+ link.status = None
+ link.status_time = 0.0
+ link.diag = None
++link.runtime_report = RuntimeReport()
+ link.acks = queue.Queue()
+ transitions = []
+ link.on_link = lambda state, detail: transitions.append((state, link.status))
+@@ -139,6 +140,62 @@ assert link.up and link.status['boot_id'] == 56
+ assert transitions[-2] == ('down', None) and not seen[-1][1]
+ print('PASS: fresh STATUS required after disconnect and boot change')
+ 
++# Runtime reports are bounded and matched to the command, not the frame seq.
++from protocol import RUNTIME_STATS
++report = b"sensor\t123\t5%\r\n" * 20
++def chunk(request, offset):
++    return struct.pack("<HHH", request, offset, len(report)) + report[offset:offset+122]
++
++link.runtime_report.start(42)
++receive(RUNTIME_STATS, 7, chunk(41, 0))  # stale request
++assert link.runtime_report.text() is None
++receive(RUNTIME_STATS, 8, chunk(42, 0))
++receive(RUNTIME_STATS, 9, chunk(42, 244))  # missing second chunk
++assert link.runtime_report.text() is None
++# A retry begins at offset zero, replacing the partial report.
++for i, offset in enumerate(range(0, len(report), 122)):
++    receive(RUNTIME_STATS, 10 + i, chunk(42, offset))
++assert link.runtime_report.text() == report.decode("ascii")
++receive(RUNTIME_STATS, 20, struct.pack("<HHH", 42, 0, 4096) + b"x")
++assert link.runtime_report.text() is None
++for i, offset in enumerate(range(0, len(report), 122)):
++    receive(RUNTIME_STATS, 21 + i, chunk(42, offset))
++assert link.runtime_report.text() == report.decode("ascii")
++link._set_up(False, "disconnected")
++assert link.runtime_report.text() is None
++receive(RUNTIME_STATS, 30, chunk(42, 0))
++assert link.runtime_report.text() is None
++print("PASS: runtime reports reject stale, missing and oversized chunks; reconnect clears report")
++
++# Exercise the CLI and real Link.send with a deterministic fake device.
++from agent import handle
++from protocol import GET_RUNTIME_STATS, ACK_OK
++from pathlib import Path
++from tempfile import TemporaryDirectory
++import threading
++link.send_lock = threading.Lock()
++link.seq_lock = threading.Lock()
++link.seq = 80
++link.stats.update(retries=0, timeouts=0)
++def reply(frame, complete=True):
++    _, mtype, request, payload = frame_decode(frame[:-1])
++    assert mtype == GET_RUNTIME_STATS and payload == b""
++    for i, offset in enumerate(range(0, len(report), 122)):
++        if complete or i != 1:
++            receive(RUNTIME_STATS, 100+i, chunk(request, offset))
++    receive(ACK, 110, struct.pack("<HB", request, ACK_OK))
++
++with TemporaryDirectory() as temporary:
++    path = Path(temporary) / "cpu.txt"
++    link.write = reply
++    handle(link, ["runtime", str(path)])
++    assert path.read_bytes() == report
++    missing = Path(temporary) / "incomplete.txt"
++    link.write = lambda frame: reply(frame, complete=False)
++    handle(link, ["runtime", str(missing)])
++    assert not missing.exists()
++print("PASS: CLI saves only a complete ACKed report")
++
+ # A TCP peer which accepts but never sends a STATUS, or later goes silent,
+ # must be reopened. ACK traffic cannot keep the connection fresh.
+ link.opened_at = 100.0
+diff --git a/tests/test_communication.py b/tests/test_communication.py
+index 890fb4f..2c54a69 100644
+--- a/tests/test_communication.py
++++ b/tests/test_communication.py
+@@ -43,7 +43,27 @@ static void replay_events(uint32_t after) { (void)after; }
+ static void diag_request_hang(int task) { (void)task; }
+ static void diag_set_load(bool on) { (void)on; }
+ static void diag_collect(diag_t *out) { *out = (diag_t){0}; }
+-static void send_msg(const msg_t *m) { (void)m; }
++static char report[300];
++static bool report_ready = true;
++static size_t report_offset;
++static unsigned chunks;
++static size_t diag_runtime_stats(const char **out)
++{
++    *out = report;
++    return report_ready ? sizeof report : 0;
++}
++static void send_msg(const msg_t *m)
++{
++    if (m->type != MSG_RUNTIME_STATS) return;
++    assert(m->version == PROTO_VERSION && m->seq == chunks);
++    assert(get_u16(m->payload) == 42 && get_u16(m->payload + 2) == report_offset);
++    assert(get_u16(m->payload + 4) == sizeof report);
++    size_t n = m->payload_len - RUNTIME_STATS_HEADER_LEN;
++    assert(n > 0 && n <= 122 && report_offset + n <= sizeof report);
++    assert(memcmp(m->payload + RUNTIME_STATS_HEADER_LEN, report + report_offset, n) == 0);
++    report_offset += n;
++    ++chunks;
++}
+ '''
+ TEST = r'''
+ int main(void)
+@@ -106,6 +126,20 @@ int main(void)
+     handle(&queues, &command);
+     assert(forwarded == 7 && queued.duration_s == 180);
+     puts("PASS: command payload collisions, reconnect retries, pending ACKs, USB takeover and queue retries");
++
++    /* Read-only reports never forward a controller command or overwrite its cache. */
++    for (size_t i = 0; i < sizeof report; ++i) report[i] = 'a' + i % 26;
++    command.type = MSG_GET_RUNTIME_STATS;
++    command.payload_len = 0;
++    before = acknowledgements;
++    handle(&queues, &command);
++    assert(forwarded == 7 && chunks == 3 && report_offset == sizeof report);
++    assert(acknowledgements == before + 1 && received_status == ACK_OK);
++    assert(last_type == MSG_SET_LOAN_DURATION && !last_answered);
++    report_ready = false;
++    handle(&queues, &command);
++    assert(chunks == 3 && received_status == ACK_NOT_READY);
++    puts("PASS: runtime stats chunking, pending command isolation and unavailable report");
+ }
+ '''
+ source = (ROOT / "firmware/main/communication.c").read_text()
+diff --git a/tests/test_diagnostics.py b/tests/test_diagnostics.py
+index c68e837..e4b2698 100644
+--- a/tests/test_diagnostics.py
++++ b/tests/test_diagnostics.py
+@@ -11,6 +11,7 @@ STUBS = {
+ #include <stddef.h>
+ #include <pthread.h>
+ #define pdTRUE 1
++#define configMAX_TASK_NAME_LEN 16
+ #define pdMS_TO_TICKS(x) (x)
+ #define portMAX_DELAY 0xffffffff
+ #define IRAM_ATTR
+@@ -28,6 +29,8 @@ enum {eRunning};
+ TaskHandle_t xTaskGetIdleTaskHandleForCore(int);
+ void vTaskGetInfo(TaskHandle_t,TaskStatus_t*,int,int);
+ void vTaskDelay(unsigned);
++unsigned uxTaskGetNumberOfTasks(void);
++void vTaskGetRunTimeStats(char *);
+ ''',
+     'driver/gpio.h': '''
+ #pragma once
+@@ -51,6 +54,7 @@ HARNESS = r'''
+ #include "driver/gpio.h"
+ #include <assert.h>
+ #include <stdio.h>
++#include <string.h>
+ static int64_t now;
+ static int level;
+ int64_t esp_timer_get_time(void) { return now; }
+@@ -61,6 +65,14 @@ TaskHandle_t xTaskGetIdleTaskHandleForCore(int n) { (void)n; return NULL; }
+ void vTaskGetInfo(TaskHandle_t t,TaskStatus_t *s,int b,int e)
+ { (void)t; (void)b; (void)e; *s=(TaskStatus_t){0}; }
+ void vTaskDelay(unsigned ticks) { (void)ticks; }
++static unsigned task_count = 8, format_calls;
++static bool format_ok = true;
++unsigned uxTaskGetNumberOfTasks(void) { return task_count; }
++void vTaskGetRunTimeStats(char *out)
++{
++    ++format_calls;
++    if (format_ok) strcpy(out, "sensor\t123\t5%\r\n");
++}
+ 
+ int main(void)
+ {
+@@ -114,6 +126,17 @@ int main(void)
+     assert(figures.latency_samples == before+2 && figures.latency_misses == 1);
+     assert(figures.latency_last_us == 100001 && figures.latency_max_us == 100001);
+     puts("PASS: timing GPIO overlap, queued edges, bounce expiry, wrap and coherent deadline counters");
++    const char *report;
++    assert(diag_runtime_stats(&report) == 0 && report == NULL && format_calls == 0);
++    now = 1000000; /* a fresh boot for cumulative statistics */
++    size_t n = diag_runtime_stats(&report);
++    assert(format_calls == 1 && n == strlen("sensor\t123\t5%\r\n"));
++    assert(strcmp(report, "sensor\t123\t5%\r\n") == 0);
++    format_ok = false;
++    assert(diag_runtime_stats(&report) == 0 && report == NULL && format_calls == 2);
++    task_count = 49;
++    assert(diag_runtime_stats(&report) == 0 && report == NULL && format_calls == 2);
++    puts("PASS: named FreeRTOS formatter, empty report and task-count guard");
+     return 0;
+ }
+ '''
+diff --git a/tests/test_proto.c b/tests/test_proto.c
+index e75654a..d3ddac8 100644
+--- a/tests/test_proto.c
++++ b/tests/test_proto.c
+@@ -331,6 +331,13 @@ static void diag_messages(void)
+     assert(proto_parse_command(&m, &cmd) == ACK_BAD_VALUE); /* takes no payload */
+     m.payload_len = 0;
+     assert(proto_parse_command(&m, &cmd) == ACK_OK);
++    m.type = MSG_GET_RUNTIME_STATS;
++    assert(proto_parse_command(&m, &cmd) == ACK_OK);
++    m.payload_len = 1;
++    assert(proto_parse_command(&m, &cmd) == ACK_BAD_VALUE);
++    m.type = MSG_RUNTIME_STATS;
++    assert(proto_parse_command(&m, &cmd) == ACK_BAD_TYPE);
++    m.payload_len = 0;
+ 
+     diag_t d = {.latency_max_us = 41000, .latency_samples = 7, .load_on = 1, .reset_reason = 6};
+     d.stack_free[DIAG_TASK_LOAD] = 900;

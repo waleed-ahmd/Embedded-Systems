@@ -18,13 +18,14 @@ Type at the prompt:   status                 bays, loans and the open session
                       sim <bay> in|out       simulated builds only, e.g. sim B01 out
                       demo                   two borrowers take and return two items each
                       stats                  link statistics
+                      runtime [file]         FreeRTOS CPU report (optionally save)
                       help, quit
 
 The device keeps working without us.
 """
 import argparse, struct, sys, time
 
-from protocol import (ACK_OK, BAYS, CLEAR_FAULT, GET_DIAG, SET_LOAD, diag_text, GET_EVENTS, TEST_HANG, events_payload, EQUIPMENT, EVENTS, FINISH_SESSION, GET_STATUS,
+from protocol import (ACK_OK, BAYS, CLEAR_FAULT, GET_DIAG, GET_RUNTIME_STATS, SET_LOAD, diag_text, GET_EVENTS, TEST_HANG, events_payload, EQUIPMENT, EVENTS, FINISH_SESSION, GET_STATUS,
                       MODES, RECONCILE, SET_LOAN_DURATION, SIM_BAY, START_CHECKOUT, START_RETURN,
                       ack_text as protocol_ack_text, finish_payload, loan_duration_payload,
                       parse_bay, session_payload, sim_bay_payload)
@@ -157,7 +158,7 @@ def demo(link):
 
 HELP = ("commands: status, reconcile, checkout <borrower>, return <borrower>, finish,\n"
         "          duration <seconds>, clearfault, sim <bay> in|out, demo, stats,\n"
-        "          diag, load on|off,\n"
+        "          diag, runtime [file], load on|off,\n"
         "          events [after], hang sensor|controller|comm, help, quit")
 
 
@@ -182,6 +183,22 @@ def handle(link, words):
     elif cmd == "diag":
         if command(link, GET_DIAG):
             print(diag_text(link.diag))
+    elif cmd == "runtime" and len(words) <= 2:
+        if command(link, GET_RUNTIME_STATS):
+            report = link.runtime_report.text()
+            if report is None:
+                print("Incomplete runtime statistics; try again.")
+            else:
+                print("FreeRTOS runtime statistics (cumulative since boot):")
+                print("Task name       Runtime count   CPU %")
+                print(report, end="" if report.endswith("\n") else "\n")
+                if len(words) == 2:
+                    try:
+                        with open(words[1], "x", encoding="ascii", newline="") as output:
+                            output.write(report)
+                        print(f"Saved {words[1]}")
+                    except (OSError, UnicodeError) as err:
+                        print(f"Cannot save runtime statistics: {err}")
     elif cmd == "load" and len(words) == 2 and words[1] in ("on", "off"):
         command(link, SET_LOAD, bytes([words[1] == "on"]))
     elif cmd == "events" and len(words) <= 2:

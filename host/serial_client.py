@@ -19,7 +19,8 @@ import threading
 import time
 
 from protocol import ACK, ACK_BUSY, DIAG, EVENT, STATUS, frame_encode, frame_decode, parse_ack, \
-    parse_diag, parse_event, parse_status, FRAME_MAX_BODY, VERSION
+    parse_diag, parse_event, parse_status, FRAME_MAX_BODY, VERSION, GET_RUNTIME_STATS, \
+    RUNTIME_STATS, RUNTIME_STATS_MAX_BYTES
 
 BAUD = 115200
 RETRIES = 3
@@ -61,6 +62,46 @@ class FrameReader:
                     self.buf.append(b)
 
 
+class RuntimeReport:
+    """Bounded, request-matched reassembly. A missing chunk cannot yield a table."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.start(None)
+
+    def start(self, request):
+        with self.lock:
+            self.request = request
+            self.total = 0
+            self.data = bytearray()
+
+    def feed(self, payload):
+        request, offset, total = struct.unpack_from("<HHH", payload)
+        chunk = payload[6:]
+        with self.lock:
+            if request != self.request:
+                return
+            if (not 0 < total < RUNTIME_STATS_MAX_BYTES or not 1 <= len(chunk) <= 122
+                    or offset + len(chunk) > total or not chunk.isascii()):
+                self.data.clear()
+                self.total = 0
+                raise ValueError("invalid runtime stats length")
+            if offset == 0:
+                self.total = total
+                self.data.clear()
+            if total != self.total or offset != len(self.data):
+                self.data.clear()
+                self.total = 0
+                raise ValueError("missing runtime stats chunk")
+            self.data.extend(chunk)
+
+    def text(self):
+        with self.lock:
+            if self.total and len(self.data) == self.total:
+                return self.data.decode("ascii")
+            return None
+
+
 class Link:
     def __init__(self, port, corrupt=0.0, on_status=None, on_event=None, on_link=None,
                  on_log=None, wait_for_port=False):
@@ -80,6 +121,7 @@ class Link:
         self.status = None                # latest parsed STATUS
         self.status_time = 0.0            # host time it arrived
         self.diag = None                  # latest parsed DIAG, sent before its ACK
+        self.runtime_report = RuntimeReport()
         self.last_rx = 0.0
         self.up = False
         self.last_seq = None
@@ -109,6 +151,7 @@ class Link:
         self.status = None
         self.status_time = 0.0
         self.diag = None
+        self.runtime_report.start(None)
 
     def _set_up(self, up, detail=""):
         if not up:
@@ -197,6 +240,8 @@ class Link:
                 self._set_up(True)
             elif mtype == DIAG:
                 self.diag = parse_diag(payload)
+            elif mtype == RUNTIME_STATS:
+                self.runtime_report.feed(payload)
             elif mtype == EVENT:
                 self.on_event(parse_event(payload))
         except (ValueError, struct.error):
@@ -236,8 +281,11 @@ class Link:
                 if attempt > 1:
                     self.stats["retries"] += 1
                     self.on_log(f"no ACK for seq {seq}, sending it again ({attempt}/{RETRIES})")
+                if mtype == GET_RUNTIME_STATS:
+                    self.runtime_report.start(seq)
                 self.write(frame)
-                deadline = time.time() + ACK_TIMEOUT_S
+                # A formatted multi-frame report can take longer than a normal ACK.
+                deadline = time.time() + (2.0 if mtype == GET_RUNTIME_STATS else ACK_TIMEOUT_S)
                 while time.time() < deadline:
                     try:
                         acked, status = self.acks.get(timeout=max(0.0, deadline - time.time()))

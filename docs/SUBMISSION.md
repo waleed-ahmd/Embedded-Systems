@@ -30,7 +30,9 @@ complete here.
 - [ ] Build/flash exact demo commit; test all bays and LEDs.
 - [ ] Demonstrate checkout/return and overdue, invalid movement, reconnect.
 - [ ] Collect Stage 8 raw CSVs and summary graphs with actual conditions.
-- [ ] Save idf.py size/size-components and task CPU and free-stack figures.
+- [ ] Save idf.py size/size-components, actual `vTaskGetRunTimeStats()` output
+      (`runtime cpu-runtime.txt` in the agent) and `diag` free-stack figures.
+      Verify the communication stack headroom after requesting the runtime table.
 - [ ] Fill presentation with real results; use resource slide in DEMO.md.
 - [ ] Rehearse 15 minutes; each team member can explain any module.
 - [ ] Confirm submission deadline and lecturer access to GitHub.
