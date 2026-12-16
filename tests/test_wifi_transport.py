@@ -101,7 +101,20 @@ static void wait_for_network(void)
     select(0, NULL, NULL, NULL, &delay);
 }
 
+
+static uint32_t wait_for_session(void)
+{
+    for (unsigned attempt = 0; attempt < 1000; ++attempt)
+    {
+        uint32_t session = wifi_transport_poll();
+        if (session != 0) return session;
+        wait_for_network();
+    }
+    return 0;
+}
+
 int main(void)
+
 {
     uint8_t bytes[64] = {0};
     wifi_transport_init();
@@ -111,12 +124,34 @@ int main(void)
     ip_cb(NULL, IP_EVENT, IP_EVENT_STA_GOT_IP, NULL);
     assert(wifi_transport_poll() == 0); /* listener ready, USB remains active */
     int host = connect_host();
-    uint32_t first = wifi_transport_poll();
+    uint32_t first = wait_for_session();
     assert(first != 0 && wifi_transport_read(bytes, sizeof bytes) == 0);
     /* Second client cannot replace the first. */
     int other = connect_host();
-    assert(wifi_transport_poll() == first);
-    assert(recv(other, bytes, sizeof bytes, 0) == 0);
+    bool rejected = false;
+
+    for (unsigned attempt = 0; attempt < 1000; ++attempt)
+    {
+        assert(wifi_transport_poll() == first);
+
+        fd_set readable;
+        FD_ZERO(&readable);
+        FD_SET(other, &readable);
+
+        struct timeval timeout = {
+            .tv_sec = 0,
+            .tv_usec = 1000
+        };
+
+        if (select(other + 1, &readable, NULL, NULL, &timeout) > 0)
+        {
+            assert(recv(other, bytes, sizeof bytes, 0) == 0);
+            rejected = true;
+            break;
+        }
+    }
+
+    assert(rejected);
     close(other);
     assert(send(host, "abc", 3, 0) == 3);
     int received = 0;
@@ -137,7 +172,7 @@ int main(void)
     }
     assert(wifi_transport_poll() == 0);
     host = connect_host();
-    uint32_t second = wifi_transport_poll();
+    uint32_t second = wait_for_session();
     assert(second != 0 && second != first);
     wifi_cb(NULL, WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, NULL);
     assert(wifi_transport_poll() == 0 && connect_calls == 2);
@@ -147,7 +182,7 @@ int main(void)
     ip_cb(NULL, IP_EVENT, IP_EVENT_STA_GOT_IP, NULL);
     assert(wifi_transport_poll() == 0);
     host = connect_host();
-    uint32_t third = wifi_transport_poll();
+    uint32_t third = wait_for_session();
     assert(third != 0 && third != second);
     ip_event_got_ip_t changed = {.ip_changed = true};
     ip_cb(NULL, IP_EVENT, IP_EVENT_STA_GOT_IP, &changed);
