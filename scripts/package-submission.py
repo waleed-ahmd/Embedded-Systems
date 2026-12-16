@@ -12,7 +12,7 @@ import zipfile
 COMMON = [
     "README.md", "LICENSE", "docs/ARCHITECTURE.md", "docs/HARDWARE.md",
     "docs/RECOVERY.md", "docs/PROTOCOL.md", "docs/CI.md", "docs/STAGE7.md", "docs/STAGE8.md",
-    "docs/DEMO.md", "docs/SUBMISSION.md",
+    "docs/DEMO.md", "docs/SUBMISSION.md", "docs/STATION.md", "docs/DASHBOARD.md",
 ]
 EMBEDDED = COMMON + [
     "firmware/CMakeLists.txt", "firmware/sdkconfig", "firmware/main/CMakeLists.txt",
