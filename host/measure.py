@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage 8: collect genuine LabDock RT diagnostics over its existing v3 link.
+"""Stage 8: collect genuine LabDock RT diagnostics over its existing v4 link.
 
 Collect physical switch/ISR measurements. Close the dashboard before running.
 """
@@ -389,6 +389,8 @@ class Runner:
 
     def begin(self):
         self.wait(lambda s: s["sensors_ready"], 12, "initial station STATUS")
+        if self.status().get("recovery_pending"):
+            raise TestError("Open the dashboard to restore saved loans first, then close it before measuring.")
         if self.args.mode != "observe":
             s = self.status()
             if (s["present"] != (1 << len(p.BAYS)) - 1 or s["loans"] or s["mode"] or

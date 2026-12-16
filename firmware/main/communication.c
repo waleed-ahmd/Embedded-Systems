@@ -107,6 +107,8 @@ static command_type_t command_type(uint8_t msg_type)
         return COMMAND_FINISH_SESSION;
     case MSG_SET_LOAN_DURATION:
         return COMMAND_SET_LOAN_DURATION;
+    case MSG_RESTORE:
+        return COMMAND_RESTORE;
     case MSG_CLEAR_FAULT:
         return COMMAND_CLEAR_FAULT;
     case MSG_GET_STATUS: /* the controller ACKs it and publishes a fresh STATUS */
@@ -156,6 +158,11 @@ static void handle(const station_queues_t *q, const msg_t *m)
     if (status != ACK_OK)
     {
         send_ack(cmd.seq, status);
+        return;
+    }
+    if (cmd.type == MSG_RESTORE && cmd.recovery.boot_id != boot_id)
+    {
+        send_ack(cmd.seq, ACK_MISMATCH);
         return;
     }
     /* History and diagnostics never touch station state, so they are answered here. */
@@ -209,6 +216,7 @@ static void handle(const station_queues_t *q, const msg_t *m)
         .session_id = cmd.session_id,
         .borrower_id = cmd.borrower_id,
         .duration_s = cmd.duration_s,
+        .recovery = cmd.recovery,
     };
     if (xQueueSend(q->command_queue, &sc, 0) != pdTRUE)
     {

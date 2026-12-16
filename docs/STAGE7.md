@@ -90,7 +90,7 @@ to detect. Unplugging USB may also remove board power: use a USB power source if
 wireless disconnects without a reset. After a network reconnect DHCP may give a different
 address; check the DHCP list and restart the host with the new IP if necessary.
 
-TCP carries the unchanged COBS-delimited, CRC-protected binary protocol (v3). TCP read
+TCP carries the unchanged COBS-delimited, CRC-protected binary protocol (v4). TCP read
 boundaries do not imply frame boundaries. Every transport/session change resets the frame
 decoder; partial data cannot be joined to a new client. Status is sent immediately on the
 change when sensors are ready, and periodically afterwards. The original host requires
@@ -104,7 +104,7 @@ reconciled from fresh status, not blindly reissued from another host.
 Sockets are nonblocking. If the TCP peer cannot accept an entire outgoing frame, the
 connection is closed rather than blocking on backpressure or allocating an unbounded
 buffer. On reconnect the host requests missing events from the existing event ring and
-deduplicates them; RAM history still disappears on reset; older events are overwritten once the ring
+deduplicates them; RAM event history still disappears on reset, but recorded loans restore from SQLite; older events are overwritten once the ring
 capacity is exceeded. The controller does not know which transport is used.
 
 Simulated sensors and intentional task-hang commands have been removed. Physical

@@ -42,7 +42,7 @@ unsigned station_present(const loan_station_t *s, equipment_type_t type)
 unsigned station_available(const loan_station_t *s, equipment_type_t type)
 {
     unsigned n = 0;
-    if (s->fault || !s->reconciled || s->return_retries[EQUIPMENT_BOARD] ||
+    if (s->recovery_pending || s->fault || !s->reconciled || s->return_retries[EQUIPMENT_BOARD] ||
         s->return_retries[EQUIPMENT_CABLE])
     {
         return 0;
@@ -84,7 +84,7 @@ void station_data_loss(loan_station_t *s)
 loan_result_t station_reconcile(loan_station_t *s, int64_t now, loan_event_t *event)
 {
     *event = (loan_event_t){0};
-    if (s->data_loss_fault || s->session.mode != SESSION_IDLE)
+    if (s->recovery_pending || s->data_loss_fault || s->session.mode != SESSION_IDLE)
     {
         return RESULT_NOT_READY;
     }
@@ -132,7 +132,7 @@ static unsigned accounted_for(const loan_station_t *s, equipment_type_t type)
 loan_result_t station_clear_fault(loan_station_t *s, int64_t now, loan_event_t *event)
 {
     *event = (loan_event_t){0};
-    if (s->data_loss_fault || !s->reconciled)
+    if (s->recovery_pending || s->data_loss_fault || !s->reconciled)
     {
         return RESULT_NOT_READY; /* nothing to compare against yet: reconcile instead */
     }
@@ -182,7 +182,7 @@ loan_result_t session_start(loan_station_t *s, session_mode_t mode, uint32_t id,
     {
         return RESULT_INVALID;
     }
-    if (!s->reconciled || s->fault || s->session.mode != SESSION_IDLE)
+    if (s->recovery_pending || !s->reconciled || s->fault || s->session.mode != SESSION_IDLE)
     {
         return RESULT_NOT_READY;
     }
@@ -248,7 +248,7 @@ loan_event_t station_presence(loan_station_t *s, item_id_t id, bool present, int
     equipment_slot_t *slot = &s->slots[id];
     bool changed = slot->present != present;
     slot->present = present; /* Always record reality, including invalid returns. */
-    if (!slot->known)
+    if (!slot->known || s->recovery_pending)
     {
         slot->known = true;
         slot->attention_required = true;
@@ -343,4 +343,91 @@ loan_event_t loan_tick(loan_t *loan, int64_t now)
         return event_for(EVENT_OVERDUE, ITEM_COUNT, loan, 0, now);
     }
     return (loan_event_t){0};
+}
+
+/* Validate every record before changing any live state. Inventory mismatches keep
+ * the restored loans and deadlines, but require the existing operator fault flow. */
+loan_result_t station_restore(loan_station_t *s, const recovery_snapshot_t *snapshot,
+                              int64_t now, loan_event_t *event)
+{
+    *event = (loan_event_t){0};
+    if (!snapshot->id || snapshot->count > ITEM_COUNT)
+    {
+        return RESULT_INVALID;
+    }
+    if (!s->recovery_pending)
+    {
+        return s->recovery_id == snapshot->id ? RESULT_OK : RESULT_MISMATCH;
+    }
+    if (s->data_loss_fault || s->session.mode != SESSION_IDLE)
+    {
+        return RESULT_NOT_READY;
+    }
+    for (int i = 0; i < ITEM_COUNT; ++i)
+    {
+        if (!s->slots[i].known || s->loans[i].active)
+        {
+            return RESULT_NOT_READY;
+        }
+    }
+    uint32_t age_ms = (uint32_t)(now / 1000) - snapshot->reference_ms;
+    if (age_ms > 10000U)
+    {
+        return RESULT_NOT_READY; /* stale or future observation: ask for a fresh snapshot */
+    }
+    unsigned counts[EQUIPMENT_NONE] = {0};
+    uint32_t highest = 0;
+    for (unsigned i = 0; i < snapshot->count; ++i)
+    {
+        const recovery_loan_t *loan = &snapshot->loans[i];
+        /* Bound arithmetic, preserving long-expired loans without accepting overflow. */
+        if (!loan->loan_id || !loan->borrower_id || (unsigned)loan->type >= EQUIPMENT_NONE ||
+            loan->remaining_ms > LOAN_DURATION_MAX_S * 1000LL ||
+            loan->remaining_ms < -315576000000LL || ++counts[loan->type] > ITEM_COUNT / 2)
+        {
+            return RESULT_INVALID;
+        }
+        for (unsigned j = 0; j < i; ++j)
+        {
+            if (snapshot->loans[j].loan_id == loan->loan_id)
+            {
+                return RESULT_INVALID;
+            }
+        }
+        if (loan->loan_id > highest)
+        {
+            highest = loan->loan_id;
+        }
+    }
+    int64_t reference_us = (now / 1000 - age_ms) * 1000;
+    for (unsigned i = 0; i < snapshot->count; ++i)
+    {
+        const recovery_loan_t *loan = &snapshot->loans[i];
+        int64_t deadline = reference_us + loan->remaining_ms * 1000;
+        s->loans[i] = (loan_t){.active = true, .overdue = deadline <= now,
+                               .loan_id = loan->loan_id, .borrower_id = loan->borrower_id,
+                               .type = loan->type, .deadline_us = deadline};
+    }
+    s->next_loan_id = highest;
+    s->session = (checkout_session_t){0};
+    s->recovery_id = snapshot->id;
+    s->recovery_pending = false;
+    if (snapshot->count)
+    {
+        s->reconciled = true;
+        s->fault = false;
+        bool mismatch = accounted_for(s, EQUIPMENT_BOARD) != ITEM_COUNT / 2 ||
+                        accounted_for(s, EQUIPMENT_CABLE) != ITEM_COUNT / 2;
+        for (int i = 0; i < ITEM_COUNT; ++i)
+        {
+            s->slots[i].attention_required = mismatch;
+        }
+        if (mismatch)
+        {
+            station_fault(s);
+        }
+    }
+    /* An empty database does not establish physical inventory: reconcile manually. */
+    *event = event_for(EVENT_RECOVERED, ITEM_COUNT, 0, 0, now);
+    return RESULT_OK;
 }

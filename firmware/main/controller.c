@@ -58,6 +58,7 @@ void controller_task(void *pvParameters)
 {
     const station_queues_t *q = pvParameters;
     station_status_t s = {0};
+    s.station.recovery_pending = true;
     s.station.loan_duration_s = DEFAULT_LOAN_DURATION_S; /* until the host sets another */
     sensor_event_t reading;
     station_command_t cmd;
@@ -141,6 +142,10 @@ void controller_task(void *pvParameters)
             else if (!s.sensors_ready || !uxQueueSpacesAvailable(q->event_queue))
             {
                 result = RESULT_NOT_READY;
+            }
+            else if (cmd.type == COMMAND_RESTORE)
+            {
+                result = station_restore(&s.station, &cmd.recovery, now, &e);
             }
             else if (cmd.type == COMMAND_RECONCILE)
             {

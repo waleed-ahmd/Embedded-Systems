@@ -15,9 +15,9 @@ See the [hardware bring-up](docs/HARDWARE.md), [architecture](docs/ARCHITECTURE.
 
 ## How it works
 
-1. On startup, switches establish physical occupancy. The operator must verify
-   host records and reconcile the station before use. Current reconciliation
-   requires all four slots present and no active RAM loans.
+1. On startup, switches establish physical occupancy and the dashboard restores
+   outstanding SQLite loans. If there are no saved loans, check the holder and
+   reconcile with all four items present. See [restart recovery](docs/RECOVERY.md).
 2. A checkout session identifies one borrower using a nonzero numeric borrower
    reference. No slot or equipment type is selected in advance.
 3. Each stable removal during the session creates a separate loan with its own
@@ -43,8 +43,8 @@ See the [hardware bring-up](docs/HARDWARE.md), [architecture](docs/ARCHITECTURE.
    An ordinary mismatch can be cleared after the holder is accounted for; a
    data-loss fault requires operator verification and restart.
    Students should start the correct session before touching equipment; early
-   returns can use the retry flow above. Pending returns and loans remain in RAM
-   only, and deadlines continue until a valid return is completed.
+   returns can use the retry flow above. Pending-return flags live in RAM; saved loans restore from SQLite after a restart.
+   Deadlines continue until a valid return is completed.
 
 Only one checkout or return session may be active at a time. Physical counts
 are still reported when a fault occurs; available-to-borrow counts become zero.
@@ -87,7 +87,9 @@ core 1), does nothing until switched on for the overload test.
 The station keeps its last 128 events, so a laptop that was closed or unplugged
 can replay what remains when it returns, with event numbers preventing duplicate
 host records. If older events were overwritten, the dashboard reports the gap.
-The history is in RAM: a reset clears it, and the dashboard then marks open loans **Needs checking**.
+The event ring is in RAM and clears on reset. The dashboard restores outstanding
+SQLite loans through a boot-bound snapshot, preserving their original deadlines.
+See [database restart recovery](docs/RECOVERY.md) for the handshake and limitations.
 
 The watchdog remains active for real task stalls; deliberate task-hang commands are not available.
 
@@ -172,9 +174,9 @@ Use one control client at a time; close the CLI agent, measurement runner and
 - **Disconnects.** The station keeps lending and timing while the laptop is away.
   On reconnect, every STATUS is compared with the database: loans taken or
   returned meanwhile are recovered and noted in the activity log.
-- **Station restarts.** Loans live only in the station's RAM. When the station
-  reboots (a new boot ID arrives), open loans from before become **Needs checking**,
-  and the TA settles each one by hand after checking the holder.
+- **Station restarts.** The controller waits for a complete database recovery snapshot.
+  Confirmed loans resume with their original deadlines; inventory discrepancies
+  keep those loans open and require operator attention. Interrupted sessions stay closed.
 - **Privacy.** The station only ever sees a borrower number the database hands
   out (1001, 1002, ...), never a name or student number. The server listens on
   127.0.0.1 only. Use fictional students for development and the demo.
@@ -372,9 +374,9 @@ docs/                     Design, hardware, protocol, testing and submission
 
 ## Current limits and next steps
 
-The station holds loans in RAM and requires reconciliation after restart; the
-dashboard's database keeps the history and flags loans lost in a restart for the
-TA to settle. The station cannot identify students: the TA checks ID at the desk.
+The station restores loans already saved in the dashboard database after restart.
+It does not yet journal loans/events in ESP32 NVS: unsaved events during a power
+failure cannot be reconstructed from quantities alone. The station cannot identify students: the TA checks ID at the desk.
 Optional Wi-Fi TCP is implemented; OTA, MQTT/cloud reporting and production-grade
 authentication are out of scope. Hardware behaviour and timing still need validation
 on the connected station; build results alone do not establish real-time deadlines.
@@ -382,6 +384,9 @@ on the connected station; build results alone do not establish real-time deadlin
 Keep this README aligned with changes to behaviour, wiring, configuration and
 build/test commands. Detailed CI procedures belong in `docs/CI.md`; update both
 when a change affects the development workflow.
+
+For startup gates, deadlines, retry handling and durability limits, see
+[docs/RECOVERY.md](docs/RECOVERY.md).
 
 ## License
 
@@ -396,8 +401,8 @@ from a clean committed checkout to create separate embedded and host source ZIPs
 
 ### Protocol/database compatibility
 
-The Stage 6 recovery fixes use protocol version 3 with boot IDs in STATUS and
-EVENT, event replay numbers, and captured loan deadlines. Update and flash firmware together with the host. Existing SQLite databases
+Protocol version 4 adds atomic SQLite-backed restart recovery and its STATUS
+confirmation token to the boot IDs, event replay numbers and captured loan deadlines. Update and flash firmware together with the host. Existing SQLite databases
 are upgraded in place; legacy boots that cannot be identified retain outstanding
 loans as unknown for manual checking. Early events wait for a matching STATUS,
 and active loan deadlines follow station snapshots rather than the current

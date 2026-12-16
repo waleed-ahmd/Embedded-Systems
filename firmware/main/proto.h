@@ -14,14 +14,14 @@
 #include <stdbool.h>
 #include "loan_manager.h"
 
-#define PROTO_VERSION 3
+#define PROTO_VERSION 4
 #define MSG_HEADER_LEN 4
-#define MSG_MAX_PAYLOAD 128 /* STATUS needs 45 + 14 * 4 = 101 */
+#define MSG_MAX_PAYLOAD 128 /* STATUS needs 49 + 14 * 4 = 105 */
 #define MSG_MAX_LEN (MSG_HEADER_LEN + MSG_MAX_PAYLOAD)
 #define FRAME_MAX_RAW (MSG_MAX_LEN + 2)                          /* + CRC */
 #define FRAME_MAX_WIRE (FRAME_MAX_RAW + FRAME_MAX_RAW / 254 + 2) /* COBS overhead + 0x00 */
 
-#define STATUS_FIXED_LEN 45 /* STATUS bytes before the loan list */
+#define STATUS_FIXED_LEN 49 /* includes the accepted recovery token */
 #define STATUS_LOAN_LEN 14  /* bytes per active loan */
 #define EVENT_LEN 32
 #define EVENT_REPLAY_BATCH 16 /* events sent for one GET_EVENTS */
@@ -49,6 +49,8 @@ enum
 #define FLAG_FAULT (1u << 2)
 #define FLAG_DATA_LOSS (1u << 3) /* sticky until restart and verified reconciliation */
 
+#define FLAG_RECOVERY_PENDING (1u << 4)
+
 /* message types */
 enum
 {
@@ -70,6 +72,7 @@ enum
     /* 0x10 reserved: removed deliberate task hang command. */
     MSG_GET_RUNTIME_STATS = 0x11, /* host -> device: no payload                  */
     MSG_RUNTIME_STATS = 0x12,     /* device -> host: chunk of FreeRTOS text      */
+    MSG_RESTORE = 0x13,          /* host -> device: atomic, boot-bound loan snapshot */
 };
 
 /* ACK status */
@@ -104,6 +107,7 @@ typedef struct
     uint32_t duration_s;
     bool load_on;
     uint32_t after_event;
+    recovery_snapshot_t recovery;
 } proto_cmd_t;
 
 /* Timing and resource figures for one DIAG message. */

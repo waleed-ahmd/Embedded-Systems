@@ -104,7 +104,8 @@ use independent timing instrumentation for the actual output deadline.
 ## Offline recovery and observation
 
 Observer mode does not start sessions or change switch readings. You can observe an
-existing demonstration loan. First use the agent to make a test loan whose
+existing demonstration loan. After a restart, open the dashboard to complete database recovery, then close it.
+First use the agent to make a test loan whose
 duration is long enough to switch to the observer and disconnect Wi-Fi
 (e.g. 30 seconds; use the existing duration command). Close the agent.
 Start the observer while the loan is still active:

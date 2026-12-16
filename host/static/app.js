@@ -164,6 +164,9 @@ function renderBanners() {
   if (s.data_loss_fault) {
     box.append(banner("bad", "Station data lost.",
       " Sensor or event history is incomplete. Keep the station out of service and verify loan records before restarting and reconciling. Inventory counts cannot clear this fault."));
+  } else if (s.recovery_pending || s.recovery_error) {
+    box.append(banner(s.recovery_error ? "bad" : "info", "Restoring saved loans.",
+      s.recovery_error ? ` ${s.recovery_error}` : " Keep equipment in place while the database restores the station."));
   } else if (!s.reconciled && s.sensors_ready) {
     box.append(banner("info", "Set up the station.",
       " Put all four items in the holder and check the loan records, then reconcile.",
@@ -252,7 +255,7 @@ function renderDesk() {
     const out = state.loans.filter((l) => l.state === "active" && l.student_id === student.id).length;
     $("selected-name").textContent = student.name;
     $("selected-meta").textContent = `Student no. ${student.student_number} · ${out ? `${out} item(s) out` : "nothing out"}`;
-    const ready = state.serverUp && s && s.reconciled && !s.fault && state.link.state === "up";
+    const ready = state.serverUp && s && s.reconciled && !s.fault && !s.recovery_pending && !s.recovery_error && state.link.state === "up";
     $("checkout-btn").disabled = !ready || (s.boards_free + s.cables_free === 0);
     $("return-btn").disabled = !ready || !out;
   }
@@ -468,7 +471,7 @@ document.querySelectorAll(".tab").forEach((tab) => tab.addEventListener("click",
 
 /* ---------------- live updates ---------------- */
 
-const LOAN_EVENTS = new Set(["checkout", "return", "overdue", "repair", "station_restarted", "loan_resolved"]);
+const LOAN_EVENTS = new Set(["checkout", "return", "overdue", "repair", "station_restarted", "loan_resolved", "recovered"]);
 
 function connect() {
   const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);

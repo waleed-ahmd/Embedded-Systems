@@ -18,6 +18,7 @@ HARNESS = r'''
 #include <string.h>
 static uint32_t tcp_session = 1, route_epoch = 1;
 static uint16_t tx_seq;
+static uint32_t boot_id = 123;
 static unsigned forwarded, acknowledgements;
 static bool queue_full;
 static uint8_t received_status;
@@ -65,6 +66,13 @@ TEST = r'''
 int main(void)
 {
     station_queues_t queues = {0};
+    msg_t restore = {.version = PROTO_VERSION, .type = MSG_RESTORE, .seq = 42, .payload_len = 13};
+    put_u32(restore.payload, boot_id + 1);
+    put_u32(restore.payload + 4, 99);
+    handle(&queues, &restore);
+    assert(forwarded == 0 && acknowledgements == 1 && received_status == ACK_MISMATCH);
+    acknowledgements = 0;
+
     msg_t command = {.version = PROTO_VERSION, .type = MSG_START_CHECKOUT,
                      .seq = 42, .payload_len = 8, .payload = {1, 0, 0, 0, 101, 0, 0, 0}};
     handle(&queues, &command);

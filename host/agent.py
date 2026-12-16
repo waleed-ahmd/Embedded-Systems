@@ -51,6 +51,8 @@ def status_text(s: dict, link_up: bool) -> str:
              "reconciled" if s["reconciled"] else "NOT reconciled",
              f"free boards {s['boards_free']} cables {s['cables_free']}",
              f"lost events {s['lost_events']}"]
+    if s.get("recovery_pending"):
+        words.append("waiting for dashboard database recovery")
     if s.get("data_loss_fault"):
         words.append("DATA LOSS FAULT (operator recovery required)")
     elif s["fault"]:

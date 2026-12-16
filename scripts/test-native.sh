@@ -14,6 +14,9 @@ build_ci/native/test-proto | tee -a build_ci/native/test-results.txt
 cc "${flags[@]}" "${sanitize[@]}" \
   firmware/main/event_buffer.c tests/test_event_buffer.c -o build_ci/native/test-events
 build_ci/native/test-events | tee -a build_ci/native/test-results.txt
+cc "${flags[@]}" "${sanitize[@]}" \
+  firmware/main/loan_manager.c firmware/main/proto.c tests/test_recovery.c -o build_ci/native/test-recovery
+build_ci/native/test-recovery
 python3 tests/test_controller.py
 python3 tests/test_communication.py
 python3 tests/test_diagnostics.py
@@ -21,6 +24,7 @@ python3 tests/test_wifi_transport.py
 python3 host/test_codec.py
 python3 host/test_measure.py
 python3 host/test_database.py
+python3 host/test_recovery.py
 # Separate executable for coverage: no mixing sanitizer and coverage data.
 rm -f build_ci/native/*.gcda build_ci/native/*.gcno
 cc "${flags[@]}" --coverage -c firmware/main/loan_manager.c -o build_ci/native/loan_manager.o

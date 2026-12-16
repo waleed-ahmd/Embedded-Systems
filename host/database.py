@@ -11,12 +11,16 @@ Who owns what:
 Station loan IDs restart at 1 after every reboot, so loans are keyed by (boot, loan ID).
 The station draws a random boot ID at startup, so a reboot is never missed. Its events
 are numbered from 1 and applied strictly in order, once each: after a gap (laptop away,
-damaged frame) the caller asks for the missing ones with replay_after(). Loans still open from an earlier boot become "unknown": the station has
-forgotten them, and the TA must check the holder and settle them by hand.
+damaged frame) the caller asks for the missing ones with replay_after(). On a new boot,
+outstanding loans wait for an atomic database snapshot. Their existing rows and
+deadlines are preserved when the station confirms the durable recovery token.
 
 All methods are thread-safe (one connection, one lock): the serial reader thread
 and the web server's worker threads both call in.
 """
+import json
+import secrets
+import struct
 import sqlite3
 import threading
 import time
@@ -67,12 +71,19 @@ CREATE TABLE IF NOT EXISTS loans (
     checked_out_at TEXT NOT NULL,
     due_at         TEXT,
     overdue        INTEGER NOT NULL DEFAULT 0,
+    restored       INTEGER NOT NULL DEFAULT 0,
     state          TEXT NOT NULL,             -- active | returned | unknown | resolved
     returned_at    TEXT,
     return_bay     TEXT,
     late           INTEGER,
     note           TEXT,
     UNIQUE (boot_id, device_loan_id)
+);
+CREATE TABLE IF NOT EXISTS recoveries (
+    boot_id INTEGER PRIMARY KEY REFERENCES boots(id),
+    token INTEGER NOT NULL,
+    snapshot TEXT NOT NULL,
+    applied INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS events (
     id           INTEGER PRIMARY KEY,
@@ -91,8 +102,8 @@ CREATE TABLE IF NOT EXISTS events (
 """
 
 
-def now_iso(t=None):
-    return datetime.fromtimestamp(time.time() if t is None else t).isoformat(timespec="seconds")
+def now_iso(t=None, *, timespec="seconds"):
+    return datetime.fromtimestamp(time.time() if t is None else t).isoformat(timespec=timespec)
 
 
 class LoanDB:
@@ -106,6 +117,9 @@ class LoanDB:
             self.conn.execute("ALTER TABLE boots ADD COLUMN device_boot INTEGER")
         if "last_event" not in columns:
             self.conn.execute("ALTER TABLE boots ADD COLUMN last_event INTEGER NOT NULL DEFAULT 0")
+        loan_columns = [r["name"] for r in self.conn.execute("PRAGMA table_info(loans)")]
+        if "restored" not in loan_columns:
+            self.conn.execute("ALTER TABLE loans ADD COLUMN restored INTEGER NOT NULL DEFAULT 0")
         self.conn.commit()
         self.lock = threading.RLock()
         self.boot_id = None               # the boot we are talking to, once a STATUS arrives
@@ -175,6 +189,11 @@ class LoanDB:
                 self.boot_id = boot["id"]
                 self.conn.execute("UPDATE boots SET last_t_ms = ?, last_seen = ?, reconciled = ? "
                                   "WHERE id = ?", (s["t_ms"], now, int(s["reconciled"]), self.boot_id))
+            plan = self._one("SELECT * FROM recoveries WHERE boot_id = ?", (self.boot_id,))
+            if s.get("recovery_pending"):
+                return notes  # An empty startup STATUS must not close durable loans.
+            if plan and not plan["applied"]:
+                notes += self._finish_recovery(s, plan)
             notes += self._skip_overwritten(s)
             # Only compare loan lists when this snapshot and the applied events cover the same
             # history. Behind: replay will say exactly what happened. Ahead: stale snapshot.
@@ -199,13 +218,93 @@ class LoanDB:
             "the holder and settle by hand' WHERE state = 'active' AND boot_id != ?",
             (self.boot_id,)).rowcount
         if lost:
-            notes.append(f"station restarted: {lost} open loan(s) need checking by hand")
+            if s.get("recovery_pending"):
+                self.conn.execute("UPDATE loans SET note = 'awaiting database recovery after restart' "
+                                  "WHERE state = 'unknown' AND boot_id != ?", (self.boot_id,))
+                notes.append(f"station restarted: restoring {lost} outstanding loan(s)")
+            else:
+                notes.append(f"station restarted: {lost} open loan(s) need checking by hand")
         self.conn.execute(
             "UPDATE sessions SET state = 'closed', detail = 'station restarted', updated_at = ? "
             "WHERE state IN ('pending', 'open', 'unknown')", (now_iso(),))
         self._log("station_restarted", text=f"station restarted (reset: {reason}): loans and "
                                              "events in its memory were lost")
         return notes
+
+    def recovery_request(self, s):
+        """Persist a complete plan before sending it. Retries reuse its token and due dates."""
+        if not s.get("recovery_pending"):
+            return None
+        with self.lock, self.conn:
+            if s["data_loss_fault"]:
+                raise ValueError("Station data was lost; verify records before recovery.")
+            plan = self._one("SELECT * FROM recoveries WHERE boot_id = ?", (self.boot_id,))
+            boot = self._one("SELECT device_boot FROM boots WHERE id = ?", (self.boot_id,))
+            if boot is None or boot["device_boot"] != s["boot_id"]:
+                raise ValueError("Recovery STATUS belongs to a different boot.")
+            if plan is None:
+                rows = self._rows("SELECT * FROM loans WHERE state IN ('active', 'unknown') "
+                                  "AND boot_id != ? ORDER BY id", (self.boot_id,))
+                if len(rows) > 4:
+                    raise ValueError("More than four outstanding records; check old loans before recovery.")
+                ids = set()
+                counts = {"board": 0, "cable": 0}
+                snapshot = []
+                for row in rows:
+                    if (row["equipment"] not in counts or not row["due_at"] or
+                            not 0 < row["device_loan_id"] <= 0xffffffff or
+                            not 0 < row["borrower_ref"] <= 0xffffffff or row["device_loan_id"] in ids):
+                        raise ValueError("Outstanding loan records are incomplete or ambiguous; check them before recovery.")
+                    # Validate the timestamp before a plan can be stored or sent.
+                    datetime.fromisoformat(row["due_at"]).timestamp()
+                    ids.add(row["device_loan_id"])
+                    counts[row["equipment"]] += 1
+                    if counts[row["equipment"]] > 2:
+                        raise ValueError("Too many loans for one equipment type; check records before recovery.")
+                    snapshot.append({"row_id": row["id"], "loan_id": row["device_loan_id"],
+                                     "borrower": row["borrower_ref"], "equipment": row["equipment"],
+                                     "due_at": row["due_at"]})
+                token = secrets.randbits(32) or 1
+                self.conn.execute("INSERT INTO recoveries (boot_id, token, snapshot) VALUES (?, ?, ?)",
+                                  (self.boot_id, token, json.dumps(snapshot)))
+                plan = self._one("SELECT * FROM recoveries WHERE boot_id = ?", (self.boot_id,))
+            snapshot = json.loads(plan["snapshot"])
+            payload = struct.pack("<IIIB", s["boot_id"], plan["token"], s["t_ms"], len(snapshot))
+            for loan in snapshot:
+                deadline = datetime.fromisoformat(loan["due_at"]).timestamp()
+                remaining = round((deadline - self.status_seen_at) * 1000)
+                if not -315576000000 <= remaining <= 86400000:
+                    raise ValueError("Loan deadline is outside the recovery range; check the clock and records.")
+                payload += struct.pack("<IIBq", loan["loan_id"], loan["borrower"],
+                                       0 if loan["equipment"] == "board" else 1, remaining)
+            return payload
+
+    def _finish_recovery(self, s, plan):
+        if s.get("recovery_id") != plan["token"]:
+            raise ValueError("Recovery token does not match the saved plan; lending remains blocked.")
+        snapshot = json.loads(plan["snapshot"])
+        for loan in snapshot:
+            row = self._one("SELECT * FROM loans WHERE id = ?", (loan["row_id"],))
+            if (not row or row["state"] not in ("active", "unknown") or
+                    row["device_loan_id"] != loan["loan_id"] or row["due_at"] != loan["due_at"] or
+                    row["borrower_ref"] != loan["borrower"] or row["equipment"] != loan["equipment"]):
+                raise ValueError("A saved loan changed during recovery; verify records before continuing.")
+        for loan in snapshot:
+            self.conn.execute("UPDATE loans SET boot_id = ?, state = 'active', restored = 1, "
+                              "note = 'restored after controller restart' WHERE id = ?",
+                              (self.boot_id, loan["row_id"]))
+        self.conn.execute("UPDATE recoveries SET applied = 1 WHERE boot_id = ?", (self.boot_id,))
+        return [f"restored {len(snapshot)} outstanding loan(s); original deadlines preserved"]
+
+    def recovery_ready(self, s):
+        with self.lock:
+            if s.get("recovery_pending"):
+                return False
+            boot = self._one("SELECT device_boot FROM boots WHERE id = ?", (self.boot_id,))
+            if boot is None or boot["device_boot"] != s["boot_id"]:
+                return False
+            plan = self._one("SELECT applied FROM recoveries WHERE boot_id = ?", (self.boot_id,))
+            return plan is None or bool(plan["applied"])
 
     # ---- event history ----
 
@@ -254,14 +353,16 @@ class LoanDB:
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)",
                     (self.boot_id, loan_id, student["id"] if student else None, loan["borrower"],
                      EQUIPMENT.get(loan["type"], "?"), now_iso(),
-                     now_iso(now + loan["left_s"]), loan["overdue"],
+                     now_iso(now + loan["left_s"], timespec="milliseconds"), loan["overdue"],
                      "checkout not seen live (laptop was disconnected); recovered from status"))
                 notes.append(f"recovered loan {loan_id} from station status")
             else:
                 # Only refine estimates for status-only loans. Event deadlines are
                 # based on the device clock, not rounded remaining seconds.
                 estimated = row["out_bay"] is None and (row["note"] or "").endswith("recovered from status")
-                due = now_iso(now + loan["left_s"]) if estimated and loan["left_s"] > 0 else row["due_at"]
+                due = row["due_at"]
+                if estimated and loan["left_s"] > 0 and not row["restored"]:
+                    due = now_iso(now + loan["left_s"], timespec="milliseconds")
                 self.conn.execute("UPDATE loans SET overdue = ?, due_at = ? WHERE id = ?",
                                   (loan["overdue"], due, row["id"]))
         for loan_id, row in mine.items():
@@ -345,6 +446,9 @@ class LoanDB:
         equipment = EQUIPMENT.get(e["type"])
         with self.lock, self.conn:
             boot = self._one("SELECT * FROM boots WHERE id = ?", (self.boot_id,))
+            plan = self._one("SELECT applied FROM recoveries WHERE boot_id = ?", (self.boot_id,))
+            if plan and not plan["applied"]:
+                return None  # Replay after the new boot confirms the snapshot token.
             if boot is None or boot["device_boot"] != e["boot_id"] \
                     or e["number"] != boot["last_event"] + 1:
                 return None
@@ -355,7 +459,8 @@ class LoanDB:
             student = self._one("SELECT * FROM students WHERE borrower_ref = ?", (e["borrower"],)) \
                 if e["borrower"] else None
             if kind in ("checkout", "return", "overdue"):
-                due = now_iso(self._station_time(e["deadline_ms"]))
+                # Recovery uses this timestamp: retain the wire deadline's milliseconds.
+                due = now_iso(self._station_time(e["deadline_ms"]), timespec="milliseconds")
             if kind == "checkout":
                 self.conn.execute(
                     "INSERT INTO loans (boot_id, device_loan_id, student_id, borrower_ref, "
@@ -370,10 +475,12 @@ class LoanDB:
             elif kind == "return":
                 self.conn.execute(
                     "UPDATE loans SET state = 'returned', returned_at = ?, return_bay = ?, "
-                    "late = ?, due_at = ?, note = NULL WHERE boot_id = ? AND device_loan_id = ?",
+                    "late = ?, due_at = CASE WHEN restored THEN due_at ELSE ? END, note = NULL "
+                    "WHERE boot_id = ? AND device_loan_id = ?",
                     (at, bay, e["late"], due, self.boot_id, e["loan_id"]))
             elif kind == "overdue":
-                self.conn.execute("UPDATE loans SET overdue = 1, due_at = ?, note = CASE WHEN state = 'active' "
+                self.conn.execute("UPDATE loans SET overdue = 1, due_at = CASE WHEN restored THEN due_at ELSE ? END, "
+                                  "note = CASE WHEN state = 'active' "
                                   "AND note LIKE '%recovered from status' THEN NULL ELSE note END "
                                   "WHERE boot_id = ? AND "
                                   "device_loan_id = ?", (due, self.boot_id, e["loan_id"]))
@@ -423,6 +530,10 @@ class LoanDB:
     def resolve_loan(self, loan_row_id, note):
         """TA settles an 'unknown' loan (station restarted) after checking the holder."""
         with self.lock, self.conn:
+            plan = self._one("SELECT snapshot FROM recoveries WHERE boot_id = ? AND applied = 0",
+                             (self.boot_id,))
+            if plan and any(loan["row_id"] == loan_row_id for loan in json.loads(plan["snapshot"])):
+                raise ValueError("Recovery is in progress; wait before settling this loan.")
             n = self.conn.execute(
                 "UPDATE loans SET state = 'resolved', returned_at = ?, note = ? "
                 "WHERE id = ? AND state = 'unknown'", (now_iso(), note, loan_row_id)).rowcount
@@ -457,5 +568,6 @@ def describe_event(kind, bay, equipment, e, student):
         "session_expired": f"session {e.get('session_id')} timed out",
         "return_pending": f"{item} returned before the student identified themselves",
         "fault_cleared": "fault cleared after the holder was checked",
+        "recovered": "saved loan snapshot restored; check any inventory mismatch",
     }.get(kind, kind).strip()
 

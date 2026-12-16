@@ -29,6 +29,7 @@ complete here.
 - [ ] Verify actual firmware configuration and board wiring (HARDWARE.md).
 - [ ] Build/flash exact demo commit; test all bays and LEDs.
 - [ ] Demonstrate checkout/return and overdue, invalid movement, reconnect.
+- [ ] Verify database-backed restart recovery with active and expired loans; preserve due times.
 - [ ] Collect Stage 8 raw CSVs and summary graphs with actual conditions.
 - [ ] Save idf.py size/size-components, actual `vTaskGetRunTimeStats()` output
       (`runtime cpu-runtime.txt` in the agent) and `diag` free-stack figures.

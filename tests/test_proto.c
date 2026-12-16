@@ -75,8 +75,8 @@ static void crc_and_cobs(void)
 static void shared_vector(void)
 {
     /* host/test_codec.py checks the same bytes, so both sides agree on the format */
-    const uint8_t want[] = {0x06, 0x03, 0x06, 0x02, 0x01, 0x07, 0x01, 0x01,
-                            0x02, 0x65, 0x01, 0x01, 0x03, 0xb4, 0x67, 0x00};
+    const uint8_t want[] = {0x06, 0x04, 0x06, 0x02, 0x01, 0x07, 0x01, 0x01,
+                            0x02, 0x65, 0x01, 0x01, 0x03, 0xff, 0x6f, 0x00};
     msg_t m = start_checkout(0x0102, 7, 101);
     uint8_t wire[FRAME_MAX_WIRE];
     size_t w = frame_encode(&m, wire);
@@ -264,9 +264,9 @@ static void status_and_event(void)
     assert(get_u32(&p[27]) == 7200);   /* loan length for new loans */
     assert(get_u32(&p[31]) == 55 && get_u32(&p[35]) == 1 && get_u32(&p[39]) == 9);
     assert(p[43] == 6 && p[44] == 1);
-    assert(get_u32(&p[45]) == 1 && get_u32(&p[49]) == 101);
-    assert(p[53] == EQUIPMENT_BOARD && p[54] == 0);
-    assert(get_u32(&p[55]) == 7199);
+    assert(get_u32(&p[45]) == 0 && get_u32(&p[49]) == 1 && get_u32(&p[53]) == 101);
+    assert(p[57] == EQUIPMENT_BOARD && p[58] == 0);
+    assert(get_u32(&p[59]) == 7199);
 
     taken.number = 12;
     msg_event(&m, 6, &taken, 55);

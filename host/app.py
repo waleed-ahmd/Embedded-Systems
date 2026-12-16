@@ -103,6 +103,8 @@ class Station:
         self.link_state = {"state": "connecting", "detail": f"opening {port}", "since": time.time()}
         self.replay_asked = 0.0           # host time of the last GET_EVENTS
         self.replay_batch_end = 0         # number of the last event that request can return
+        self.recovery_attempted = 0.0
+        self.recovery_error = None
         self.last_session_tried = 0       # session ids must increase, even after a lost ACK
         self.cmd_lock = threading.Lock()  # one TA command at a time
 
@@ -121,12 +123,19 @@ class Station:
         try:
             for note in self.db.observe_status(s):
                 self._event(self.db.log_note("repair", note))
+            self.recovery_error = None
+            if s.get("recovery_pending") and self.link and time.monotonic() - self.recovery_attempted > 1:
+                payload = self.db.recovery_request(s)
+                self.recovery_attempted = time.monotonic()
+                if payload is not None:
+                    self.link.post(p.RESTORE, payload)
             # Fetch missed events. post() does not block this reader thread; if the request
             # or a reply is lost, the next STATUS asks again.
             after = self.db.replay_after(s)
             if after is not None and self.link and time.time() - self.replay_asked > 0.3:
                 self.request_events(after)
         except Exception as err:          # never let a DB problem stop the serial reader
+            self.recovery_error = str(err)
             self.on_log(f"database: {err}")
         self.hub.publish({"type": "status", "status": self.view(s)})
 
@@ -170,7 +179,7 @@ class Station:
                  "pending": bool(s["pending"] >> i & 1)} for i, name in enumerate(p.BAYS)]
         loans = [dict(loan, equipment=p.EQUIPMENT.get(loan["type"], "?"),
                       name=names.get(loan["borrower"])) for loan in s["loans"]]
-        return dict(s, bays=bays, loans=loans, mode_name=p.MODES[s["mode"]] if s["mode"] < 3 else "?",
+        return dict(s, recovery_error=self.recovery_error, bays=bays, loans=loans, mode_name=p.MODES[s["mode"]] if s["mode"] < 3 else "?",
                     borrower_name=names.get(s["borrower"]))
 
     def snapshot(self):
@@ -186,6 +195,8 @@ class Station:
         status = link.status if link else None
         if status is None or not link.up:
             raise HTTPException(503, "Waiting for fresh station status. Check the USB cable or Wi-Fi connection.")
+        if not self.db.recovery_ready(status) or self.recovery_error:
+            raise HTTPException(503, self.recovery_error or "Restoring saved loans. Please wait.")
         return status
 
     def _send(self, kind, mtype, payload=b"", log=None):

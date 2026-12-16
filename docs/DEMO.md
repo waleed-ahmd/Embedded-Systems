@@ -34,7 +34,7 @@ results. Build the final deck after collecting the data.
    queues; highlight real-time decisions remain inside ESP32.
 3. **Real-time implementation** — task priorities, triggers, short FromISR
    notification, debounce and deadline control. Show GPIO23 timing points.
-4. **Protocol and recovery** — v3 frame, CRC/COBS, sequence/ACK, boot ID and
+4. **Protocol and recovery** — v4 frame, CRC/COBS, sequence/ACK, boot ID and
    128-event ring; USB/TCP choice, no broker for single local station.
 5. **Demonstration and measured evidence** — checkout/return/overdue,
    measured latency vs 100 ms target: label conditions, N, max and misses.
@@ -101,8 +101,9 @@ protocol, no broker; MQTT would simplify fan-out/cloud use. Both need
 disconnection handling and task isolation.
 
 **What happens offline or after reset?** Local loan deadlines continue while
-powered; recent events replay if retained. Reset loses RAM state; boot ID
-changes, host flags unresolved loans and operator must reconcile.
+powered; recent events replay if retained. Reset changes the boot ID; the dashboard restores saved loans and original
+deadlines. Inventory mismatches require operator attention. Events not saved in
+SQLite before power loss remain a limitation.
 
 **What does the watchdog do?** If a watched task stops feeding it, the ESP32
 resets after about 3 seconds. Deliberate hang injection is no longer available.
