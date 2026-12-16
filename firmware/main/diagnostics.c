@@ -8,7 +8,7 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 
-/* The ISR/simulator and controller can update the timing GPIO on different
+/* The ISR and controller can update the timing GPIO on different
  * cores. Protect the timestamp, in-flight count and GPIO as one operation. */
 static portMUX_TYPE edge_lock = portMUX_INITIALIZER_UNLOCKED;
 static unsigned pending_edge_us; /* 0 = no edge waiting */
@@ -20,7 +20,6 @@ static unsigned edges_in_flight;
 static unsigned latency_last_us, latency_max_us, latency_samples, latency_misses;
 
 static atomic_bool load_on;
-static atomic_uint hang_mask;
 static TaskHandle_t tasks[DIAG_TASK_COUNT];
 
 void diag_init(void)
@@ -175,20 +174,6 @@ size_t diag_runtime_stats(const char **report)
 void diag_set_load(bool on)
 {
     atomic_store(&load_on, on);
-}
-
-void diag_request_hang(int index)
-{
-    atomic_fetch_or(&hang_mask, 1U << index);
-}
-
-void diag_hang_point(int index)
-{
-    /* As in L12: block forever, which only the watchdog can notice. */
-    while (atomic_load(&hang_mask) & (1U << index))
-    {
-        vTaskDelay(portMAX_DELAY);
-    }
 }
 
 void load_task(void *pvParameters)

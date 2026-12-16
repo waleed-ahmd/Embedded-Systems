@@ -66,7 +66,7 @@ void controller_task(void *pvParameters)
     for (;;)
     {
         ESP_ERROR_CHECK(esp_task_wdt_reset());
-        diag_hang_point(DIAG_TASK_CONTROLLER);
+
         bool dirty = false;
         uint32_t edge_us = 0;
         TickType_t wait = pdMS_TO_TICKS(CONTROL_WAIT_MS);

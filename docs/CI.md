@@ -6,14 +6,13 @@ Pull requests and manual workflow dispatches run two workflows on Ubuntu 24.04. 
 
 | Check (GitHub job name) | Scope | Initial policy |
 | --- | --- | --- |
-| Firmware (simulated) | ESP-IDF build, all LEDs, simulated sensors, short test loans | Required |
 | Firmware (physical) | ESP-IDF build, all LEDs, real GPIO/ISR code, standard two-hour loans | Required |
 | Firmware (wifi) | ESP-IDF build with physical configuration and dummy Wi-Fi credentials | Required |
 | Native tests and coverage | GCC strict warnings, ASan/UBSan, loan manager and protocol assertions, host codec/database/measurement tests, mocked socket and controller tests, gcovr reports | Required |
 | Cppcheck | Portable C and tests; advisory inspection of firmware without SDK headers | Required (portable analysis only) |
 | C formatting | clang-format 18, Allman braces | Advisory until baseline formatting is committed |
 
-Firmware builds use the official `espressif/idf:v6.1` release tag, selected because the uploaded sdkconfig identifies ESP-IDF 6.1.0. Confirm `idf.py --version` locally. The version tag is not an immutable digest; if tighter reproducibility is needed, pin the verified image digest. All three builds retain the checked-in sdkconfig and alter only the CI checkout's config.h (not your GPIO assignments). They intentionally enable all LEDs to compile all output paths. The physical-mode artifact is not a hardware-verified release: check GPIO wiring, LED settings and configuration before flashing any artifact.
+Firmware builds use the official `espressif/idf:v6.1` release tag, selected because the uploaded sdkconfig identifies ESP-IDF 6.1.0. Confirm `idf.py --version` locally. The version tag is not an immutable digest; if tighter reproducibility is needed, pin the verified image digest. Both builds retain the checked-in sdkconfig and physical config.h settings. The Wi-Fi build adds dummy credentials in its disposable checkout. All three wired LEDs are enabled. The physical-mode artifact is not a hardware-verified release: check GPIO wiring, LED settings and configuration before flashing any artifact.
 
 ## Run locally
 

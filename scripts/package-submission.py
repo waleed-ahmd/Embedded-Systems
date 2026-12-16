@@ -24,7 +24,7 @@ EMBEDDED = COMMON + [
       for ext in ("c", "h")],
     "tests/test_communication.py", "tests/test_controller.py", "tests/test_diagnostics.py",
     "tests/test_event_buffer.c", "tests/test_loan_manager.c", "tests/test_proto.c",
-    "tests/test_wifi_transport.py", "scripts/configure_ci.py", "scripts/test-native.sh",
+    "tests/test_wifi_transport.py", "scripts/test-native.sh",
     "scripts/package-submission.py", ".clang-format", ".gitignore",
     ".github/workflows/firmware-ci.yml", ".github/workflows/quality.yml",
 ]

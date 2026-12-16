@@ -64,7 +64,7 @@ using the existing serial commands and dashboard setup. No new Python dependenci
 
    Inspect the reported app/partition fit and static memory before flashing. The project
    retains its existing partition table. CI has a Wi-Fi compile job using dummy credentials,
-   in addition to the existing simulated and physical USB jobs.
+   alongside the physical USB job.
 4. Find the ESP32's IPv4 address in your test router/hotspot's DHCP client list. USB remains
    usable if the network is unavailable, the password is wrong or the IP address cannot
    be found. Wi-Fi setup does not erase NVS. A local configuration or initialization error
@@ -74,7 +74,7 @@ using the existing serial commands and dashboard setup. No new Python dependenci
    ```sh
    python3 host/agent.py socket://192.168.1.50:5555
    # Or close the CLI, then:
-   python3 host/app.py socket://192.168.1.50:5555 --seed-demo
+   python3 host/app.py socket://192.168.1.50:5555
    ```
 
    Open the dashboard at http://localhost:8000. Use the same SQLite database as USB operation
@@ -107,9 +107,9 @@ buffer. On reconnect the host requests missing events from the existing event ri
 deduplicates them; RAM history still disappears on reset; older events are overwritten once the ring
 capacity is exceeded. The controller does not know which transport is used.
 
-Test/demo features (simulated switches, short loans, explicit load and watchdog fault
-injection) retain the existing configuration. Do not leave fault injection enabled on
-an untrusted network; use only the private test network for this stage.
+Simulated sensors and intentional task-hang commands have been removed. Physical
+inputs are always enabled and new loans default to two hours. CPU-load testing
+remains available for controlled measurements on the private test network.
 
 ## Evidence to collect
 

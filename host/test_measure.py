@@ -104,19 +104,6 @@ with tempfile.TemporaryDirectory() as tmp:
                                    session_id=sid, last_session_id=sid)
                 assert borrower == m.TEST_BORROWER
                 self.emit(7)
-            elif kind == p.SIM_BAY:
-                bay, present = payload
-                self.n += 1
-                if present:
-                    self.status["present"] |= 1 << bay
-                    self.status["loans"] = []
-                    self.emit(2)
-                else:
-                    self.loan += 1
-                    self.status["present"] &= ~(1 << bay)
-                    self.status["loans"] = [{"borrower": m.TEST_BORROWER, "loan_id": self.loan,
-                                              "overdue": False}]
-                    self.emit(1)
             elif kind == p.FINISH_SESSION:
                 self.status.update(mode=0, session_id=0)
                 self.emit(8)
@@ -124,14 +111,33 @@ with tempfile.TemporaryDirectory() as tmp:
                 self.load = bool(payload[0])
             return p.ACK_OK
 
+        def move(self, bay, present):
+            self.n += 1
+            if present:
+                self.status["present"] |= 1 << bay
+                self.status["loans"] = []
+                self.emit(2)
+            else:
+                self.loan += 1
+                self.status["present"] &= ~(1 << bay)
+                self.status["loans"] = [{"borrower": m.TEST_BORROWER, "loan_id": self.loan,
+                                          "overdue": False}]
+                self.emit(1)
+
         def close(self):
             self.up = False
 
-    args = m.parse_args(["fake", "--out", str(path / "cycle"), "--mode", "simulated",
+    args = m.parse_args(["fake", "--out", str(path / "cycle"), "--mode", "physical",
                          "--condition", "unit-fixture", "--cycles", "2", "--load",
                          "--confirm-test-station"])
     rec = m.Record(args.out, {"expected_transitions": 4})
-    runner = m.Runner(args, rec, link_factory=FakeLink)
+    class PhysicalFixtureRunner(m.Runner):
+        def wait(self, predicate, timeout, description):
+            if description == "stable bay change":
+                self.link.move(p.parse_bay(self.args.bay), self.link.status["mode"] == 2)
+            return super().wait(predicate, timeout, description)
+
+    runner = PhysicalFixtureRunner(args, rec, link_factory=FakeLink)
     done, error = runner.run()
     assert done and error is None and not runner.link.load
     summary = rec.finish(done, error)
@@ -141,4 +147,4 @@ with tempfile.TemporaryDirectory() as tmp:
     assert summary["switch_sample_result"] == "PASS_OBSERVED_SAMPLES"
     assert json.loads((path / "cycle/summary.json").read_text())["completed"]
 
-print("PASS: Stage 8 collector, percentiles, missed-sample accounting, replay deduplication, boot guard and simulated cycle fixture")
+print("PASS: Stage 8 collector, percentiles, missed-sample accounting, replay deduplication, boot guard and physical cycle fixture")

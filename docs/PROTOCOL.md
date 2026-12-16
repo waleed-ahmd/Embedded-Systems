@@ -38,7 +38,7 @@ Bays are numbered 0–3: B01, B02, C01, C02.
 | 0x06 | START_CHECKOUT | host → station | u32 session_id, u32 borrower_id | yes |
 | 0x07 | START_RETURN | host → station | u32 session_id, u32 borrower_id | yes |
 | 0x08 | FINISH_SESSION | host → station | u32 session_id | yes |
-| 0x09 | SIM_BAY | host → station | u8 bay, u8 present (0/1) | yes, simulated builds only |
+| 0x09 | Reserved | — | Removed simulated bay command; rejected with BAD_TYPE | — |
 | 0x0A | SET_LOAN_DURATION | host → station | u32 seconds (1–86400) | yes |
 | 0x0B | CLEAR_FAULT | host → station | none | yes |
 
@@ -64,7 +64,7 @@ pending returns are never changed. A station with no fault answers `OK`.
 |---|---|---|
 | 0 | OK | done |
 | 1 | BAD_VERSION | unknown protocol version |
-| 2 | BAD_TYPE | unknown command, or SIM_BAY on a physical build |
+| 2 | BAD_TYPE | unknown or retired command |
 | 3 | BAD_VALUE | wrong length or out-of-range field (or an old session ID) |
 | 4 | BUSY | command queue full or another controller ACK is pending; host retries |
 | 5 | NOT_READY | not reconciled, station fault, a session is already open, or CLEAR_FAULT with items unaccounted for |
@@ -120,7 +120,7 @@ number order, once each, and remembers the last number per `boot_id`.
 | Type | Name | Direction | Payload |
 | --- | --- | --- | --- |
 | 0x0F | GET_EVENTS | host to station | u32 after: replay up to 16 events numbered after this, then ACK |
-| 0x10 | TEST_HANG | host to station | u8 task (0 sensor, 1 controller, 2 comm): watchdog test |
+| 0x10 | Reserved | — | Removed task-hang command; rejected with BAD_TYPE |
 
 - **Catching up:** when STATUS reports a `newest_event` above the host's last one,
   the host sends GET_EVENTS, and asks again after each full batch. Nothing is
@@ -130,8 +130,6 @@ number order, once each, and remembers the last number per `boot_id`.
   current loans still come from STATUS.
 - **Reset:** history is lost. The new `boot_id` tells the host to start again from
   event 1 and to mark open loans as needing a check.
-- TEST_HANG stops the named task for good. The task watchdog resets the chip about
-  3 s later. Set `FAULT_INJECTION` to 0 to refuse it (`BAD_TYPE`).
 
 ## Retries and disconnects
 
@@ -141,8 +139,7 @@ number order, once each, and remembers the last number per `boot_id`.
   the last forwarded command, and its reply. A matching retry can recover the
   ACK. Other controller commands receive BUSY while the cached command is pending.
   The cache is not permanent and resets on reboot; session IDs and fresh STATUS
-  are additional safeguards. SIM_BAY is an idempotent setter; history, diagnostics
-  and test-control commands are handled separately.
+  are additional safeguards. History, diagnostics and CPU-load controls are handled separately.
 - STATUS goes out on changes and nominally every second; congestion or a
   disconnected host can delay receipt. The host requires fresh STATUS and
   invalidates readiness after 3 s without it. It retries opening a lost

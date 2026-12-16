@@ -3,7 +3,7 @@
 LabDock RT TA dashboard: a local web app for checking equipment out and in.
 
     pip install -r host/requirements.txt
-    python3 host/app.py /dev/cu.usbserial-XXXX --seed-demo
+    python3 host/app.py /dev/cu.usbserial-XXXX
     open http://localhost:8000
 
 One process owns the serial port and the SQLite database, because a browser can do
@@ -55,7 +55,6 @@ MESSAGES = {
                                      "back any item taken without a checkout, or take out any "
                                      "item pushed in outside a return session."},
     "duration": {p.ACK_BAD_VALUE: "The station refused that loan length."},
-    "sim": {p.ACK_BAD_TYPE: "This firmware reads real switches; the simulator is off."},
 }
 
 
@@ -96,10 +95,9 @@ class Hub:
 class Station:
     """Glue between the serial link, the database and the pages."""
 
-    def __init__(self, port, db, corrupt=0.0):
+    def __init__(self, port, db):
         self.port = port
         self.db = db
-        self.corrupt = corrupt
         self.hub = Hub()
         self.link = None
         self.link_state = {"state": "connecting", "detail": f"opening {port}", "since": time.time()}
@@ -110,7 +108,7 @@ class Station:
 
     def start(self, loop):
         self.hub.loop = loop
-        self.link = Link(self.port, self.corrupt, on_status=self.on_status, on_event=self.on_event,
+        self.link = Link(self.port, on_status=self.on_status, on_event=self.on_event,
                          on_link=self.on_link, on_log=self.on_log, wait_for_port=True)
 
     def stop(self):
@@ -240,11 +238,6 @@ class Duration(BaseModel):
     seconds: int = Field(ge=p.LOAN_DURATION_MIN_S, le=p.LOAN_DURATION_MAX_S)
 
 
-class SimBay(BaseModel):
-    bay: str
-    present: bool
-
-
 class Resolve(BaseModel):
     note: str = Field(min_length=1, max_length=200)
 
@@ -310,14 +303,6 @@ def create_app(station: Station) -> FastAPI:
                              p.loan_duration_payload(body.seconds),
                              log=f"TA set new loans to {body.seconds} s")
 
-    @app.post("/api/sim")
-    def sim(body: SimBay):
-        try:
-            bay = p.parse_bay(body.bay)
-        except ValueError as err:
-            raise HTTPException(400, str(err))
-        return station._send("sim", p.SIM_BAY, p.sim_bay_payload(bay, body.present))
-
     @app.get("/api/loans")
     def loans(state: str = ""):
         return db.loans(state or None)
@@ -358,15 +343,11 @@ def main():
     ap.add_argument("--http-port", type=int, default=8000)
     ap.add_argument("--listen", default="127.0.0.1",
                     help="address to serve on (default: this laptop only)")
-    ap.add_argument("--seed-demo", action="store_true", help="add fictional demo students")
-    ap.add_argument("--corrupt", type=float, default=0.0, help="flip bits in this share of frames")
     args = ap.parse_args()
 
     import uvicorn
     db = LoanDB(args.db)
-    if args.seed_demo:
-        print(f"added {db.seed_demo()} demo students")
-    station = Station(args.port, db, args.corrupt)
+    station = Station(args.port, db)
     print(f"LabDock RT dashboard on http://{args.listen}:{args.http_port}  (station: {args.port})")
     try:
         uvicorn.run(create_app(station), host=args.listen, port=args.http_port, log_level="warning")

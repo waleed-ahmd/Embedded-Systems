@@ -16,7 +16,6 @@ HARNESS = r'''
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#define FAULT_INJECTION 0
 static uint32_t tcp_session = 1, route_epoch = 1;
 static uint16_t tx_seq;
 static unsigned forwarded, acknowledgements;
@@ -37,10 +36,7 @@ static int xQueueSend(QueueHandle_t q, const void *value, unsigned wait)
     ++forwarded;
     return pdTRUE;
 }
-esp_err_t hardware_sim_set(item_id_t bay, bool present)
-{ (void)bay; (void)present; return ESP_OK; }
 static void replay_events(uint32_t after) { (void)after; }
-static void diag_request_hang(int task) { (void)task; }
 static void diag_set_load(bool on) { (void)on; }
 static void diag_collect(diag_t *out) { *out = (diag_t){0}; }
 static char report[300];

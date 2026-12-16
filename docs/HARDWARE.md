@@ -44,12 +44,10 @@ colours can be lit together. LEDs summarize the station, not individual bays.
 - [ ] Check mechanical bounce and that an item cannot rest halfway on a lever.
 - [ ] Confirm all equipment is present and the holder/operator records agree.
 
-The checked-in defaults are simulated sensors, green LED enabled and amber/red
-disabled; short demo loans and fault injection are enabled. These are not a
-claim that the final hardware is connected. Edit config.h only after verification:
-set SIMULATE_SENSORS to 0, enable only the wired LEDs, choose the desired
-short demo duration or normal two-hour default. Disable FAULT_INJECTION
-for normal use outside the controlled watchdog test. Build and flash again.
+The firmware always reads the four physical switches and enables all three wired
+LEDs. New loans default to two hours; change the duration in Settings or with the
+agent when performing a controlled short-loan timing test. Simulated input and
+intentional task-hang commands have been removed; the watchdog remains enabled.
 For Wi-Fi follow [STAGE7.md](STAGE7.md); for timing use [STAGE8.md](STAGE8.md).
 
 Record actual pin assignments, tested components, photos and results in the

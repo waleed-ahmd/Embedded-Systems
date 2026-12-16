@@ -157,19 +157,6 @@ class LoanDB:
                 "WHERE s.name LIKE ? OR s.student_number LIKE ? ORDER BY s.name LIMIT ?",
                 (like, like, limit))
 
-    def seed_demo(self):
-        """Fictional students for development and the demo. Never use real data here."""
-        demo = [("Alex Murphy", "26000001"), ("Bea Kowalski", "26000002"),
-                ("Chidi Okafor", "26000003"), ("Dana Byrne", "26000004")]
-        added = 0
-        for name, number in demo:
-            try:
-                self.add_student(name, number)
-                added += 1
-            except ValueError:
-                pass                      # already there
-        return added
-
     # ---- station boots ----
 
     def observe_status(self, s):

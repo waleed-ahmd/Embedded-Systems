@@ -7,7 +7,6 @@
 #include "esp_timer.h"
 #include "esp_err.h"
 
-#if !SIMULATE_SENSORS
 /* Keep interrupts short: debounce and queue operations run in the task. */
 static void IRAM_ATTR switch_isr(void *arg)
 {
@@ -31,7 +30,6 @@ static void setup_interrupts(void)
         ESP_ERROR_CHECK(gpio_intr_enable(switch_pins[i]));
     }
 }
-#endif
 
 void sensor_task(void *pvParameters)
 {
@@ -46,14 +44,12 @@ void sensor_task(void *pvParameters)
     bool initial = true;
     bool published = false;
     uint32_t edge_us = 0; /* held until a reading carrying it is queued */
-#if !SIMULATE_SENSORS
     setup_interrupts();
-#endif
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
     for (;;)
     {
         ESP_ERROR_CHECK(esp_task_wdt_reset());
-        diag_hang_point(DIAG_TASK_SENSOR);
+
         equipment_presence_t raw = hardware_read_presence();
         equipment_presence_t output = {0};
         int64_t now = esp_timer_get_time();
@@ -121,7 +117,7 @@ void sensor_task(void *pvParameters)
                 edge_us = 0;
             }
         }
-        /* Simulated bays never notify, so this just polls every SENSOR_RECHECK_MS. */
+        /* Periodic rechecks let debounce finish even without another interrupt. */
         TickType_t wait = pdMS_TO_TICKS(SENSOR_RECHECK_MS);
         ulTaskNotifyTake(pdTRUE, wait ? wait : 1);
         /* Bound work even if a noisy switch continuously triggers interrupts. */

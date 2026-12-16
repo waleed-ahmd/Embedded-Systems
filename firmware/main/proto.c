@@ -332,13 +332,6 @@ uint8_t proto_parse_command(const msg_t *m, proto_cmd_t *cmd)
         }
         cmd->after_event = get_u32(&p[0]);
         return ACK_OK;
-    case MSG_TEST_HANG:
-        if (m->payload_len != 1 || p[0] > DIAG_TASK_COMM)
-        {
-            return ACK_BAD_VALUE;
-        }
-        cmd->task = p[0];
-        return ACK_OK;
     case MSG_SET_LOAD:
         if (m->payload_len != 1 || p[0] > 1)
         {
@@ -371,14 +364,6 @@ uint8_t proto_parse_command(const msg_t *m, proto_cmd_t *cmd)
         }
         cmd->session_id = get_u32(&p[0]);
         return cmd->session_id != 0 ? ACK_OK : ACK_BAD_VALUE;
-    case MSG_SIM_BAY:
-        if (m->payload_len != 2 || p[0] >= ITEM_COUNT || p[1] > 1)
-        {
-            return ACK_BAD_VALUE;
-        }
-        cmd->bay = p[0];
-        cmd->present = p[1] == 1;
-        return ACK_OK;
     default:
         return ACK_BAD_TYPE; /* unknown, or a device -> host type: say so, don't crash */
     }

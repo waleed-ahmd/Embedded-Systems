@@ -19,8 +19,7 @@ below is a rehearsal plan, not a claim of tests already performed.
 | 14–15 min | Questions / buffer | Justify design choices and limitations |
 
 Have a USB-only fallback and verified local demo database with fictional
-students. Practice the final sequence with the physical holder. Don't run
-the watchdog reset with active loans. If time is short, prioritise a real
+students. Practice the final sequence with the physical holder. Do not reset the board with active loans. If time is short, prioritise a real
 checkout/return, overdue indication and measured timing under stress.
 A recorded real test can support the live demonstration if permitted,
 but do not present native fixtures as hardware measurements.
@@ -105,9 +104,9 @@ disconnection handling and task isolation.
 powered; recent events replay if retained. Reset loses RAM state; boot ID
 changes, host flags unresolved loans and operator must reconcile.
 
-**What does watchdog demonstrate?** A watched task intentionally stops
-resetting the task watchdog. On a test station, reset occurs after about
-3 seconds; verify actual reset reason and new boot ID, then reconcile.
+**What does the watchdog do?** If a watched task stops feeding it, the ESP32
+resets after about 3 seconds. Deliberate hang injection is no longer available.
+After any real reset, check the reset reason, loan records and reconciliation state.
 
 **What is the difference between response time and execution time?** Response
 time includes waiting, debounce, preemption, queue delay and output update;

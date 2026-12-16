@@ -186,14 +186,8 @@ static void parse_commands(void)
     assert(proto_parse_command(&m, &cmd) == ACK_BAD_VALUE);
     m.payload_len = 0;
 
-    m.type = MSG_SIM_BAY;
-    m.payload_len = 2;
-    m.payload[0] = ITEM_C02;
-    m.payload[1] = 1;
-    assert(proto_parse_command(&m, &cmd) == ACK_OK && cmd.bay == ITEM_C02 && cmd.present);
-    m.payload[0] = ITEM_B01;
-    m.payload[1] = 0;
-    assert(proto_parse_command(&m, &cmd) == ACK_OK && cmd.bay == ITEM_B01 && !cmd.present);
+    m.type = 0x09; /* removed simulation command stays reserved */
+    assert(proto_parse_command(&m, &cmd) == ACK_BAD_TYPE);
 
     /* errors */
     m = start_checkout(9, 7, 101);
@@ -227,14 +221,8 @@ static void parse_commands(void)
     m.payload_len = 4;
     assert(proto_parse_command(&m, &cmd) == ACK_BAD_VALUE);
 
-    m.type = MSG_SIM_BAY;
-    m.payload_len = 2;
-    m.payload[0] = ITEM_COUNT; /* bay 4 does not exist */
-    m.payload[1] = 1;
-    assert(proto_parse_command(&m, &cmd) == ACK_BAD_VALUE);
-    m.payload[0] = ITEM_B01;
-    m.payload[1] = 2;
-    assert(proto_parse_command(&m, &cmd) == ACK_BAD_VALUE);
+    m.type = 0x09; /* removed simulation command stays reserved */
+    assert(proto_parse_command(&m, &cmd) == ACK_BAD_TYPE);
 
     assert(proto_ack_status(RESULT_OK) == ACK_OK);
     assert(proto_ack_status(RESULT_INVALID) == ACK_BAD_VALUE);
@@ -311,12 +299,12 @@ static void history_messages(void)
     assert(proto_parse_command(&m, &cmd) == ACK_OK && cmd.after_event == 41);
     m.payload_len = 3;
     assert(proto_parse_command(&m, &cmd) == ACK_BAD_VALUE);
-    m.type = MSG_TEST_HANG;
+    m.type = 0x10; /* removed task hang command stays reserved */
     m.payload_len = 1;
     m.payload[0] = DIAG_TASK_COMM;
-    assert(proto_parse_command(&m, &cmd) == ACK_OK && cmd.task == DIAG_TASK_COMM);
+    assert(proto_parse_command(&m, &cmd) == ACK_BAD_TYPE);
     m.payload[0] = DIAG_TASK_COMM + 1;
-    assert(proto_parse_command(&m, &cmd) == ACK_BAD_VALUE);
+    assert(proto_parse_command(&m, &cmd) == ACK_BAD_TYPE);
 }
 
 static void diag_messages(void)

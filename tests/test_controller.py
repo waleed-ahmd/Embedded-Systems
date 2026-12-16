@@ -83,11 +83,6 @@ esp_err_t esp_task_wdt_reset(void)
     return ESP_OK;
 }
 
-void diag_hang_point(int index)
-{
-    (void)index;
-}
-
 void diag_output_done(uint32_t edge_us)
 {
     measured_edges += edge_us != 0;

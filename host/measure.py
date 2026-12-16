@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Stage 8: collect genuine LabDock RT diagnostics over its existing v3 link.
 
-No synthetic measurement rows. A simulated bay on an actual ESP32 exercises
-firmware timing, not a physical switch/ISR. Close the dashboard before running.
+Collect physical switch/ISR measurements. Close the dashboard before running.
 """
 import argparse
 import csv
@@ -430,11 +429,8 @@ class Runner:
         name = f"cycle_{cycle}_{self.args.bay}_{'in' if present else 'out'}"
         self.snapshot(name + "_before")
         start = self.record.previous["samples"]
-        if self.args.mode == "simulated":
-            self.command(p.SIM_BAY, p.sim_bay_payload(bay, present), name)
-        else:
-            print(f"{name}: {'Insert equipment' if present else 'Remove equipment'} NOW; touch only this bay.",
-                  flush=True)
+        print(f"{name}: {'Insert equipment' if present else 'Remove equipment'} NOW; touch only this bay.",
+              flush=True)
         s = self.wait(lambda s: bool(s["present"] & (1 << bay)) == present,
                       30, "stable bay change")
         if s["fault"] or s["data_loss_fault"] or s["pending"]:
@@ -520,7 +516,7 @@ def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("port", help="USB serial port or socket://ESP32-IP:5555")
     ap.add_argument("--out", required=True, help="new directory for CSVs, JSON and SVG")
-    ap.add_argument("--mode", choices=["physical", "simulated", "observe"], required=True)
+    ap.add_argument("--mode", choices=["physical", "observe"], required=True)
     ap.add_argument("--condition", required=True, help="operator label, e.g. normal or wifi-loss")
     ap.add_argument("--bay", choices=p.BAYS, default="B01")
     ap.add_argument("--cycles", type=int, default=5, help="each cycle is a checkout and return")

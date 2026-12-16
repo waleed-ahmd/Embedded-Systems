@@ -1,8 +1,6 @@
 #include "hardware.h"
 #include "config.h"
-#include "diagnostics.h"
 
-#include <stdatomic.h>
 #include "driver/gpio.h"
 #include "esp_log.h"
 
@@ -10,12 +8,6 @@ const gpio_num_t switch_pins[ITEM_COUNT] = {B01_SWITCH_GPIO, B02_SWITCH_GPIO, C0
                                             C02_SWITCH_GPIO};
 
 static const char *TAG = "HARDWARE";
-
-#if SIMULATE_SENSORS
-/* Bit i = bay i present, all four at boot. Written by the communication task (SIM_BAY)
- * and read by the sensor task, so atomic. */
-static atomic_uint sim_mask = (1u << ITEM_COUNT) - 1u;
-#endif
 
 /*
  * Configure a GPIO pin as an LED output.
@@ -56,8 +48,6 @@ esp_err_t hardware_init(void)
     ESP_ERROR_CHECK(configure_led(LED_RED_GPIO));
 #endif
 
-#if !SIMULATE_SENSORS
-
     /*
      * Configure all occupancy switches as inputs.
      *
@@ -79,12 +69,6 @@ esp_err_t hardware_init(void)
         switch_config.pin_bit_mask |= 1ULL << switch_pins[i];
     }
     ESP_ERROR_CHECK(gpio_config(&switch_config));
-
-#else
-
-    ESP_LOGW(TAG, "Running with simulated sensors");
-
-#endif
 
     ESP_LOGI(TAG, "Hardware initialisation complete");
 
@@ -133,44 +117,9 @@ esp_err_t hardware_set_led(station_led_t led, bool enabled)
 equipment_presence_t hardware_read_presence(void)
 {
     equipment_presence_t presence = {0};
-#if SIMULATE_SENSORS
-    unsigned mask = atomic_load(&sim_mask);
-    for (int i = 0; i < ITEM_COUNT; ++i)
-    {
-        presence.present[i] = (mask >> i) & 1u;
-    }
-#else
     for (int i = 0; i < ITEM_COUNT; ++i)
     {
         presence.present[i] = gpio_get_level(switch_pins[i]) == 0;
     }
-#endif
     return presence;
-}
-
-esp_err_t hardware_sim_set(item_id_t bay, bool present)
-{
-#if SIMULATE_SENSORS
-    if ((unsigned)bay >= ITEM_COUNT)
-    {
-        return ESP_ERR_INVALID_ARG;
-    }
-    if (((atomic_load(&sim_mask) >> bay) & 1u) != (unsigned)present)
-    {
-        diag_edge_mark(); /* stands in for the switch interrupt */
-    }
-    if (present)
-    {
-        atomic_fetch_or(&sim_mask, 1u << bay);
-    }
-    else
-    {
-        atomic_fetch_and(&sim_mask, ~(1u << bay));
-    }
-    return ESP_OK;
-#else
-    (void)bay;
-    (void)present;
-    return ESP_ERR_NOT_SUPPORTED;
-#endif
 }

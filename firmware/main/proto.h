@@ -60,14 +60,14 @@ enum
     MSG_START_CHECKOUT = 0x06,    /* host -> device: u32 session_id, u32 borrower */
     MSG_START_RETURN = 0x07,      /* host -> device: u32 session_id, u32 borrower */
     MSG_FINISH_SESSION = 0x08,    /* host -> device: u32 session_id               */
-    MSG_SIM_BAY = 0x09,           /* host -> device: u8 bay, u8 present           */
+    /* 0x09 reserved: removed simulated bay command. */
     MSG_SET_LOAN_DURATION = 0x0A, /* host -> device: u32 seconds for new loans */
     MSG_CLEAR_FAULT = 0x0B,       /* host -> device: no payload; holder checked */
     MSG_GET_DIAG = 0x0C,          /* host -> device: no payload; answered with DIAG */
     MSG_SET_LOAD = 0x0D,          /* host -> device: u8 on, overload test task  */
     MSG_DIAG = 0x0E,              /* device -> host: timing and resource figures */
     MSG_GET_EVENTS = 0x0F,        /* host -> device: u32 last event number it has */
-    MSG_TEST_HANG = 0x10,         /* host -> device: u8 task, watchdog test       */
+    /* 0x10 reserved: removed deliberate task hang command. */
     MSG_GET_RUNTIME_STATS = 0x11, /* host -> device: no payload                  */
     MSG_RUNTIME_STATS = 0x12,     /* device -> host: chunk of FreeRTOS text      */
 };
@@ -102,11 +102,8 @@ typedef struct
     uint32_t session_id;
     uint32_t borrower_id;
     uint32_t duration_s;
-    uint8_t bay;
-    bool present;
     bool load_on;
     uint32_t after_event;
-    uint8_t task;
 } proto_cmd_t;
 
 /* Timing and resource figures for one DIAG message. */

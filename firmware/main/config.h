@@ -24,25 +24,14 @@
 #define USE_AMBER_LED 1
 #define USE_RED_LED 1
 
-/*
- * Read the four wired occupancy switches.
- */
-#define SIMULATE_SENSORS 0
-
 /* =========================================================
  * Timing Configuration
  * ========================================================= */
 
 #define SENSOR_DEBOUNCE_MS 30U
 #define CONTROL_DEADLINE_MS 100U
-/* Test-only 3 s loans so overdue shows quickly; disable for real student use. */
-#define DEMO_SHORT_LOANS 1
 #define STANDARD_LOAN_DURATION_S (2U * 60U * 60U)
-#if DEMO_SHORT_LOANS
-#define DEFAULT_LOAN_DURATION_S 3U
-#else
 #define DEFAULT_LOAN_DURATION_S STANDARD_LOAN_DURATION_S
-#endif
 #define SESSION_TIMEOUT_S 60U
 
 /* =========================================================
@@ -59,9 +48,6 @@
 /* Real-time work on core 1, the host link on core 0. */
 #define REALTIME_CORE 1
 #define COMM_CORE 0
-
-/* 1 allows the host to hang a task on purpose, to demonstrate watchdog recovery. */
-#define FAULT_INJECTION 1
 
 /* A station task that stops feeding the watchdog for this long resets the chip. */
 #define WATCHDOG_TIMEOUT_MS 3000U

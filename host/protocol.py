@@ -15,10 +15,12 @@ VERSION = 3
 # message types
 STATUS, EVENT, ACK = 0x01, 0x02, 0x03
 GET_STATUS, RECONCILE, START_CHECKOUT = 0x04, 0x05, 0x06
-START_RETURN, FINISH_SESSION, SIM_BAY = 0x07, 0x08, 0x09
+START_RETURN, FINISH_SESSION = 0x07, 0x08
+# 0x09 reserved: removed simulated bay command.
 SET_LOAN_DURATION, CLEAR_FAULT = 0x0A, 0x0B
 GET_DIAG, SET_LOAD, DIAG = 0x0C, 0x0D, 0x0E
-GET_EVENTS, TEST_HANG = 0x0F, 0x10
+GET_EVENTS = 0x0F
+# 0x10 reserved: removed deliberate task hang command.
 GET_RUNTIME_STATS, RUNTIME_STATS = 0x11, 0x12
 RUNTIME_STATS_MAX_BYTES = 4096
 EVENT_REPLAY_BATCH = 16             # most events one GET_EVENTS returns (proto.h)
@@ -154,10 +156,6 @@ def session_payload(session_id: int, borrower: int) -> bytes:
 
 def finish_payload(session_id: int) -> bytes:
     return struct.pack("<I", session_id)
-
-
-def sim_bay_payload(bay: int, present: bool) -> bytes:
-    return struct.pack("<BB", bay, 1 if present else 0)
 
 
 def loan_duration_payload(seconds: int) -> bytes:

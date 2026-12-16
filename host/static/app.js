@@ -126,18 +126,24 @@ function banner(kind, title, text, action) {
     el("div", { class: "grow" }, el("strong", {}, title), text), action || null);
 }
 
-/* The station flags every bay on a fault, so name the cause from the event log:
- * the unexpected moves since the last time the station was known to be in order. */
-function faultCauses() {
-  const causes = [];
-  for (const e of state.events) {
-    if (["fault_cleared", "reconciled", "station_restarted"].includes(e.kind)) break;
-    if (e.kind === "unexpected_removal" || e.kind === "unexpected_return") {
-      const cause = e.text.split(":")[0];
-      causes.push(cause.charAt(0).toUpperCase() + cause.slice(1));
-    }
+/* Use current inventory, rather than a growing list of past movements, to guide recovery.
+ * Pending items still have open loans, so count them through their loans only. */
+function faultInstructions(s) {
+  const missing = [], extra = [];
+  for (const equipment of ["board", "cable"]) {
+    const bays = s.bays.filter((bay) => bay.equipment === equipment);
+    const present = bays.filter((bay) => bay.present && !bay.pending).length;
+    const loans = s.loans.filter((loan) => loan.type === (equipment === "board" ? 0 : 1)).length;
+    const difference = bays.length - present - loans;
+    const quantity = `${Math.abs(difference)} ${equipment}${Math.abs(difference) === 1 ? "" : "s"}`;
+    if (difference > 0) missing.push(quantity);
+    if (difference < 0) extra.push(quantity);
   }
-  return [...new Set(causes.reverse())];
+  const instructions = [];
+  if (missing.length) instructions.push(`Put back ${missing.join(" and ")} taken without checkout.`);
+  if (extra.length) instructions.push(`Lift ${extra.join(" and ")} put back without a return session.`);
+  if (!instructions.length) return "All items are accounted for. Clear the fault to continue.";
+  return `${instructions.join(" ")} Items already on loan can stay out. Then clear the fault.`;
 }
 
 function renderBanners() {
@@ -158,18 +164,15 @@ function renderBanners() {
   if (s.data_loss_fault) {
     box.append(banner("bad", "Station data lost.",
       " Sensor or event history is incomplete. Keep the station out of service and verify loan records before restarting and reconciling. Inventory counts cannot clear this fault."));
-  } else if (s.fault) {
-    const causes = faultCauses();
-    box.append(banner("bad", "Check the holder.",
-      ` ${causes.length ? `${causes.join("; ")}.` : "Something moved that the station didn't expect."}`
-      + " New checkouts are blocked; loans and due times keep running. Put the holder right, then clear the fault.",
-      el("button", { class: "btn btn-danger", onclick: (e) => command(e.target, "POST", "/api/clear-fault", null,
-        "Fault cleared.") }, "I've checked it: clear fault")));
   } else if (!s.reconciled && s.sensors_ready) {
-    box.append(banner("info", "Station not reconciled.",
-      " After a restart, put all four items in the holder, check the loan records, then reconcile.",
+    box.append(banner("info", "Set up the station.",
+      " Put all four items in the holder and check the loan records, then reconcile.",
       el("button", { class: "btn btn-primary", onclick: (e) => command(e.target, "POST", "/api/reconcile", null,
         "Station reconciled and ready.") }, "Reconcile")));
+  } else if (s.fault) {
+    box.append(banner("bad", "Check equipment.", ` ${faultInstructions(s)}`,
+      el("button", { class: "btn btn-danger", onclick: (e) => command(e.target, "POST", "/api/clear-fault", null,
+        "Fault cleared.") }, "Clear fault")));
   }
   const pending = s.bays.filter((b) => b.pending).map((b) => b.name);
   if (pending.length) {
@@ -312,18 +315,8 @@ function renderEvents() {
   $("events").replaceChildren(...state.events.slice(0, 150).map((e) => eventItem(e, false)));
 }
 
-function renderSim() {
-  const box = $("sim-bays");
-  box.replaceChildren();
+function renderSettings() {
   if (!state.status) return;
-  for (const bay of state.status.bays) {
-    box.append(el("button", {
-      class: "btn btn-small",
-      title: bay.present ? "Lift this item" : "Put an item back",
-      onclick: (e) => command(e.target, "POST", "/api/sim", { bay: bay.name, present: !bay.present },
-        `${bay.name} ${bay.present ? "lifted" : "replaced"}.`),
-    }, `${bay.name} ${bay.present ? "↑ lift" : "↓ replace"}`));
-  }
   const input = $("duration-input");
   if (document.activeElement !== input && !input.dataset.touched) input.value = state.status.loan_duration_s;
 }
@@ -334,7 +327,7 @@ function render() {
   renderBays();
   renderDesk();
   renderLoans();
-  renderSim();
+  renderSettings();
 }
 
 /* ---------------- data ---------------- */

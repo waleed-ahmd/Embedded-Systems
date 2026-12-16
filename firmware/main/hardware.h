@@ -40,13 +40,6 @@ esp_err_t hardware_set_led(station_led_t led, bool enabled);
 /*
  * Read the current equipment presence.
  *
- * The readings are simulated or physical depending
- * on the configuration in config.h.
+ * Read the physical active-low switches.
  */
 equipment_presence_t hardware_read_presence(void);
-
-/*
- * Simulated builds only: set one bay present or empty (host SIM_BAY command).
- * Returns ESP_ERR_NOT_SUPPORTED with real switches, ESP_ERR_INVALID_ARG for a bad bay.
- */
-esp_err_t hardware_sim_set(item_id_t bay, bool present);

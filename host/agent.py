@@ -5,8 +5,7 @@ LabDock RT host agent: command line client for the loan station over USB serial.
 
     pip install pyserial
     python3 host/agent.py /dev/ttyUSB0          (Windows: COM5, macOS: /dev/cu.usbserial-...)
-    python3 host/agent.py socket://localhost:5555    QEMU or a test device over TCP
-    python3 host/agent.py /dev/ttyUSB0 --corrupt 0.05    flip bits in 5% of the frames we send
+    python3 host/agent.py socket://ESP32-IP:5555    ESP32 over Wi-Fi TCP
 
 Type at the prompt:   status                 bays, loans and the open session
                       reconcile              operator confirms all four bays are full
@@ -15,8 +14,6 @@ Type at the prompt:   status                 bays, loans and the open session
                       finish                 close the open session
                       duration <seconds>     loan length for new loans
                       clearfault             operator has checked the holder
-                      sim <bay> in|out       simulated builds only, e.g. sim B01 out
-                      demo                   two borrowers take and return two items each
                       stats                  link statistics
                       runtime [file]         FreeRTOS CPU report (optionally save)
                       help, quit
@@ -25,10 +22,10 @@ The device keeps working without us.
 """
 import argparse, struct, sys, time
 
-from protocol import (ACK_OK, BAYS, CLEAR_FAULT, GET_DIAG, GET_RUNTIME_STATS, SET_LOAD, diag_text, GET_EVENTS, TEST_HANG, events_payload, EQUIPMENT, EVENTS, FINISH_SESSION, GET_STATUS,
-                      MODES, RECONCILE, SET_LOAN_DURATION, SIM_BAY, START_CHECKOUT, START_RETURN,
+from protocol import (ACK_OK, BAYS, CLEAR_FAULT, GET_DIAG, GET_RUNTIME_STATS, SET_LOAD, diag_text, GET_EVENTS, events_payload, EQUIPMENT, EVENTS, FINISH_SESSION, GET_STATUS,
+                      MODES, RECONCILE, SET_LOAN_DURATION, START_CHECKOUT, START_RETURN,
                       ack_text as protocol_ack_text, finish_payload, loan_duration_payload,
-                      parse_bay, session_payload, sim_bay_payload)
+                      session_payload)
 from serial_client import Link
 
 
@@ -106,10 +103,6 @@ def command(link, mtype, payload=b""):
     return status == ACK_OK
 
 
-def borrower_loans(link, borrower):
-    return sum(loan["borrower"] == borrower for loan in link.status["loans"])
-
-
 def start_session(link, mtype, borrower):
     session_id = link.status["last_session_id"] + 1    # the device rejects old ids
     print(f"opening session {session_id}")
@@ -124,42 +117,10 @@ def finish(link):
     return command(link, FINISH_SESSION, finish_payload(session_id))
 
 
-def demo_step(link, mtype, borrower, bays, loans_after):
-    """One session: open it, lift or replace the bays, wait for the loans, finish."""
-    present = mtype == START_RETURN
-    print(f"demo: borrower {borrower} {'returns into' if present else 'takes'} {' '.join(bays)}")
-    if not start_session(link, mtype, borrower):
-        return False
-    ok = all(command(link, SIM_BAY, sim_bay_payload(parse_bay(bay), present)) for bay in bays)
-    # the ACK only says the bay changed; the loan appears a debounce later in STATUS
-    if ok and not wait_for(lambda: borrower_loans(link, borrower) == loans_after, 5):
-        print(f"demo: borrower {borrower} should have {loans_after} loans by now")
-        ok = False
-    finished = finish(link)    # close the session even after a failure, or it blocks for 60 s
-    return ok and finished
-
-
-def demo(link):
-    """The old firmware demo, now run from the host: 101 and 102 each take a board and
-    a cable, then hand them back into each other's bays."""
-    if not command(link, RECONCILE) or not wait_for(lambda: link.status["reconciled"], 2):
-        print("demo: reconcile failed (all four bays full, no loans, no session?)")
-        return
-    steps = [(START_CHECKOUT, 101, ["B01", "C01"], 2),
-             (START_CHECKOUT, 102, ["B02", "C02"], 2),
-             (START_RETURN, 101, ["B02", "C02"], 0),
-             (START_RETURN, 102, ["B01", "C01"], 0)]
-    for step in steps:
-        if not demo_step(link, *step):
-            print("demo: stopped")
-            return
-    print("demo: done")
-
-
 HELP = ("commands: status, reconcile, checkout <borrower>, return <borrower>, finish,\n"
-        "          duration <seconds>, clearfault, sim <bay> in|out, demo, stats,\n"
+        "          duration <seconds>, clearfault, stats,\n"
         "          diag, runtime [file], load on|off,\n"
-        "          events [after], hang sensor|controller|comm, help, quit")
+        "          events [after], help, quit")
 
 
 def handle(link, words):
@@ -178,8 +139,6 @@ def handle(link, words):
         command(link, SET_LOAN_DURATION, loan_duration_payload(int(words[1])))
     elif cmd == "stats":
         print(" ".join(f"{k}={v}" for k, v in link.stats.items()))
-    elif cmd == "sim" and len(words) == 3 and words[2] in ("in", "out"):
-        command(link, SIM_BAY, sim_bay_payload(parse_bay(words[1]), words[2] == "in"))
     elif cmd == "diag":
         if command(link, GET_DIAG):
             print(diag_text(link.diag))
@@ -204,8 +163,6 @@ def handle(link, words):
     elif cmd == "events" and len(words) <= 2:
         # the station replays up to 16; they print as they arrive
         command(link, GET_EVENTS, events_payload(int(words[1]) if len(words) == 2 else 0))
-    elif cmd == "hang" and len(words) == 2 and words[1] in ("sensor", "controller", "comm"):
-        command(link, TEST_HANG, bytes([("sensor", "controller", "comm").index(words[1])]))
     elif cmd == "help":
         print(HELP)
     elif link.status is None:
@@ -215,8 +172,6 @@ def handle(link, words):
                       int(words[1]))
     elif cmd == "finish":
         finish(link)
-    elif cmd == "demo":
-        demo(link)
     else:
         print(HELP)
 
@@ -224,10 +179,9 @@ def handle(link, words):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("port", help="serial port, or a pyserial URL like socket://localhost:5555")
-    ap.add_argument("--corrupt", type=float, default=0.0)
     args = ap.parse_args()
     try:
-        link = Link(args.port, args.corrupt, on_event=lambda e: show(event_text(e)),
+        link = Link(args.port, on_event=lambda e: show(event_text(e)),
                     on_link=lambda state, detail: show(f"link {state}" + (f": {detail}" if detail else "")),
                     on_log=lambda text: show(f"link: {text}"))
     except OSError as err:                # SerialException is an OSError

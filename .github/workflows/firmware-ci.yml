@@ -13,22 +13,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - mode: simulated
-            simulate: 1
           - mode: physical
-            simulate: 0
           - mode: wifi
-            simulate: 0
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Configure CI-only hardware mode
-        env:
-          SIMULATE: ${{ matrix.simulate }}
-        run: |
-          # Change only this disposable checkout, not the repository.
-          python3 scripts/configure_ci.py "$SIMULATE"
       - name: Enable Wi-Fi compilation with dummy credentials
         if: matrix.mode == 'wifi'
         run: cp firmware/main/secrets.example.h firmware/main/secrets.h
