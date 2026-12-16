@@ -115,3 +115,6 @@ __pycache__/
 
 # Local Stage 8 measurements; copy reviewed evidence into docs if submitting.
 /measurements/
+
+# Local submission archives
+/submission/

@@ -2,10 +2,16 @@
 
 LabDock RT is an ESP32 equipment loan station built in C with ESP-IDF and
 FreeRTOS. It monitors two board bays and two cable bays. Physical
-occupancy and borrower loans are separate records. Stage 4 adds the laptop link:
-a Python host agent sends commands over USB serial and gets ACKs, loan events and
-status snapshots back. Stage 5 adds the TA dashboard: a local web page backed by
-a SQLite loan database that keeps student names on the laptop.
+occupancy and borrower loans are separate records. A Python host sends commands
+over USB serial or optional Wi-Fi TCP and receives ACKs, events and status
+snapshots. The TA dashboard is a local web application backed by SQLite;
+student names and IDs remain on the laptop.
+
+**Release status:** software and native regression suite implemented; assembled
+hardware validation, measured deadline results and final submission are pending.
+See the [hardware bring-up](docs/HARDWARE.md), [architecture](docs/ARCHITECTURE.md),
+[measurement procedure](docs/STAGE8.md), [interview plan](docs/DEMO.md) and
+[submission checklist](docs/SUBMISSION.md).
 
 ## How it works
 
@@ -15,8 +21,9 @@ a SQLite loan database that keeps student names on the laptop.
 2. A checkout session identifies one borrower using a nonzero numeric borrower
    reference. No slot or equipment type is selected in advance.
 3. Each stable removal during the session creates a separate loan with its own
-   two-hour deadline. Finishing the session or reaching its 60-second timeout
-   does not cancel loans.
+   deadline based on the configured loan duration (two hours in normal operation;
+   three seconds in the checked-in demo configuration). Finishing the session or
+   reaching its 60-second timeout does not cancel loans.
 4. A return session identifies the same borrower reference. Each insertion into
    any empty bay closes that borrower's oldest active loan of the corresponding
    equipment type. The original slot is irrelevant. Return events retain the
@@ -34,7 +41,8 @@ a SQLite loan database that keeps student names on the laptop.
 6. An unexpected removal, a mismatched return during a live session, or a lost sensor/event message latches a
    station fault. Physical readings continue to update and active loan deadlines
    continue to run, but new transactions are blocked. No unrelated loan is closed.
-   Recovery with active loans requires a future operator workflow.
+   An ordinary mismatch can be cleared after the holder is accounted for; a
+   data-loss fault requires operator verification and restart.
    Students should start the correct session before touching equipment; early
    returns can use the retry flow above. Pending returns and loans remain in RAM
    only, and deadlines continue until a valid return is completed.
@@ -44,7 +52,7 @@ are still reported when a fault occurs; available-to-borrow counts become zero.
 The controller assigns debounced observations to sessions, so students should
 wait for collection/return confirmation before ending a session. Session IDs must
 increase within a boot; loan IDs are allocated by the controller within a boot.
-The future host must map a stable borrower reference to a student ID across
+The host database maps a stable borrower reference to a student ID across
 sessions. The switches cannot authenticate a student or verify equipment identity.
 
 The host agent's `demo` command uses fictional borrowers 101 and 102. It
@@ -61,7 +69,8 @@ copied messages through FreeRTOS queues rather than sharing mutable loan state.
 | --- | --- | --- |
 | Sensor | Debounce physical or simulated switches; publish sequenced readings | 8 |
 | Controller | Process readings and commands, check deadlines, update LEDs and publish status/events | 6 |
-| Communication | Own UART0: decode host commands, send ACKs, events and status frames | 4 |
+| Communication | Own UART0 and optional TCP session; decode host commands, send ACKs, events and status frames | 4 |
+| Load | Optional low-priority CPU overload test | 2 |
 
 Sensor readings, commands, acknowledgements and loan events use separate FIFO
 queues. Status uses a single-entry queue containing the latest snapshot. Sequence
@@ -73,17 +82,18 @@ monotonic timestamps in microseconds, allowing the same logic to run in native
 unit tests. The protocol code (`proto.c`) is pure C too.
 
 Sensor and controller are pinned to core 1 and communication to core 0, so the
-host link cannot delay sensing or control. All three station tasks are watched by
-the task watchdog: one that stops running for 3 seconds resets the chip, and
+host link is separated from sensing and control. Shared resources still require
+measurement under load; core separation alone does not establish a deadline bound.
+All three station tasks are watched by the task watchdog: one that stops running for 3 seconds resets the chip, and
 `diag` reports the reset reason afterwards. A fourth task, `load` (priority 2,
 core 1), does nothing until switched on for the overload test.
 
 ## Event history and recovery
 
 The station keeps its last 128 events, so a laptop that was closed or unplugged
-collects what it missed when it returns, without duplicates. If more than 128
-happened, the dashboard's activity log says how many were lost. The history is in
-RAM: a reset clears it, and the dashboard then marks open loans **Needs checking**.
+can replay what remains when it returns, with event numbers preventing duplicate
+host records. If older events were overwritten, the dashboard reports the gap.
+The history is in RAM: a reset clears it, and the dashboard then marks open loans **Needs checking**.
 
 To show watchdog recovery, type `hang controller` (or `sensor`, `comm`) in the host
 agent. The board resets about 3 seconds later. `diag` then shows the reset reason,
@@ -101,7 +111,8 @@ including the 30 ms debounce.
   latency, the number of samples and misses, CPU load per task since the previous
   `diag`, free stack and the last reset reason.
 - **Overload test:** type `load on`, keep working the switches, then run `diag`
-  again. The `load` task takes about 90 % of core 1; the misses should stay at 0.
+  again. The nominal load task duty cycle is about 90 % when not pre-empted;
+  check actual CPU and measured misses instead of assuming they are zero.
 - **Flash and RAM:** `idf.py size`.
 
 In a simulated build the measurement starts when the `sim` command is applied
@@ -112,18 +123,19 @@ instead of at a switch interrupt. Quote interview figures from real switches.
 The laptop and the station exchange COBS-framed messages with a CRC-16, the same
 framing as the L15 lab. The host sends commands (reconcile, start checkout,
 start return, finish session, get status, and `SIM_BAY` on simulated builds).
-The station ACKs every command, sends a loan event as each one happens, and
-sends a full status snapshot whenever it changes and at least once a second.
-Lost ACKs are retried with the same sequence number, and the station never
-applies the same command twice. The station keeps working with no host
-connected. A host that connects or reconnects gets a full snapshot within a second.
+The station ACKs decoded commands, sends loan events and publishes full status
+snapshots on changes and nominally every second.
+Lost ACKs are retried with the same sequence number. The most recent forwarded
+command is cached by transport, sequence, type and payload; matching retries
+receive the cached result. This is not a permanent exactly-once guarantee.
+The station is designed to keep working with no host connected.
 
 The message table and byte layout are in [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
 
 ## TA dashboard (Stage 5)
 
 The dashboard is what a TA uses at the desk. It runs on the laptop and talks to
-the station over the same USB serial link as the CLI agent.
+the station over the same USB serial or optional TCP link as the CLI agent.
 
 ```sh
 pip install -r host/requirements.txt
@@ -132,7 +144,7 @@ python3 host/app.py PORT --seed-demo      # PORT as for the agent
 
 Then open <http://localhost:8000>. `--seed-demo` adds four fictional students. The
 loan database is `host/labdock.db` (change it with `--db`; it is ignored by Git).
-Only one program can open the serial port, so close the CLI agent and
+Use one control client at a time; close the CLI agent, measurement runner and
 `idf.py monitor` first.
 
 **Using it**
@@ -161,17 +173,15 @@ Only one program can open the serial port, so close the CLI agent and
 | Link | `host/serial_client.py` | Framing, ACK retries and reconnects (shared with `agent.py`) |
 | Codec | `host/protocol.py` | Message layouts (shared with `agent.py`) |
 
-- **The station is the source of truth.** A loan is recorded only when the
-  station reports it (a checkout EVENT), and closed only when the station reports
-  the return. A session is marked open only after an `OK` ACK. With no ACK the
+- **The station is the source of truth.** Checkout/return events normally drive
+  loan records; fresh STATUS can reconcile missed events and current loans. A session is marked open only after an `OK` ACK. With no ACK the
   dashboard says "result unknown" and settles it from the next STATUS.
 - **Disconnects.** The station keeps lending and timing while the laptop is away.
   On reconnect, every STATUS is compared with the database: loans taken or
   returned meanwhile are recovered and noted in the activity log.
 - **Station restarts.** Loans live only in the station's RAM. When the station
-  reboots (its uptime falls behind the laptop's clock, or it is no longer
-  reconciled), open loans from before become **Needs checking**, and the TA settles
-  each one by hand after checking the holder.
+  reboots (a new boot ID arrives), open loans from before become **Needs checking**,
+  and the TA settles each one by hand after checking the holder.
 - **Privacy.** The station only ever sees a borrower number the database hands
   out (1001, 1002, ...), never a name or student number. The server listens on
   127.0.0.1 only. Use fictional students for development and the demo.
@@ -210,8 +220,9 @@ The loan length is only the boot default: the host can change it at any time
 (`SET_LOAN_DURATION`, the dashboard's Settings tab or `duration <s>` in the agent),
 for new loans only.
 
-For physical operation, set `SIMULATE_SENSORS` and `DEMO_SHORT_LOANS` to 0 and
-enable only the LEDs actually connected. Reconciliation and sessions are
+For physical operation set `SIMULATE_SENSORS` to 0 and enable only the LEDs
+actually connected. Set `DEMO_SHORT_LOANS` to 0 for normal operation; a short
+duration is useful in an isolated interview demo. Reconciliation and sessions are
 started from the host agent.
 
 ## Demonstration sequence
@@ -222,7 +233,8 @@ borrowers should finish with no outstanding loans and 2/2 boards and cables
 available (`status`). With short loans, a slow step can show overdue events,
 which is expected.
 
-You can also drive it by hand:
+You can also drive it by hand (wait for the checkout/return EVENT before each
+finish command):
 
 ```text
 > reconcile
@@ -230,7 +242,7 @@ You can also drive it by hand:
 > sim B01 out
 > finish
 > return 101
-> sim B02 in
+> sim B01 in
 > finish
 > status
 ```
@@ -280,8 +292,7 @@ python3 host/agent.py PORT
 ```
 
 Type `help` at the prompt for the command list. `PORT` can also be a pyserial
-URL such as `socket://localhost:5555`, which is how the firmware was tested in
-QEMU without a board.
+URL such as `socket://ESP32-IP:5555` when Wi-Fi is enabled.
 
 ## Stage 7: optional Wi-Fi
 
@@ -338,13 +349,13 @@ manual workflow dispatch also available. Standalone pushes do not trigger CI.
 
 | Workflow | Checks and outputs |
 | --- | --- |
-| [Firmware CI](.github/workflows/firmware-ci.yml) | Simulated and physical configuration builds using `espressif/idf:v6.1`; firmware binaries and memory reports |
+| [Firmware CI](.github/workflows/firmware-ci.yml) | Simulated, physical and Wi-Fi configuration builds using `espressif/idf:v6.1`; firmware binaries and memory reports |
 | [Code quality](.github/workflows/quality.yml) | Native tests, ASan/UBSan, loan-manager coverage, Cppcheck and an advisory clang-format 18 check |
 
 CI changes configuration only in its disposable checkout. Physical builds use
-standard loan durations and real switch inputs; both build modes
-enable all LED code paths. Artifacts are available from the workflow run's
-**Artifacts** section for 14 days. Flashing remains manual.
+standard loan durations and real switch inputs; all build modes
+enable all LED code paths. The Wi-Fi job uses dummy credentials only. Download
+artifacts from the workflow run's **Artifacts** section for 14 days. Flashing remains manual.
 
 See [`docs/CI.md`](docs/CI.md) for coverage reports, local quality checks,
 artifact details and suggested branch protection settings.
@@ -363,7 +374,9 @@ firmware/
     controller.c/.h       Station state ownership and local outputs
     event_buffer.c/.h     Portable ring of recent events for replay
     diagnostics.c/.h      Latency, CPU and stack figures; load and hang tests
-    communication.c/.h    UART0 owner: host commands in, ACKs/events/status out
+    communication.c/.h    USB/TCP owner: host commands in, ACKs/events/status out
+    wifi_transport.c/.h   Optional Wi-Fi nonblocking TCP transport
+    secrets.example.h     Copy to ignored secrets.h for private test Wi-Fi
     proto.c/.h            Portable framing, CRC and message packing
     loan_manager.c/.h     Portable loan state machine
     messages.h            Queue messages and station snapshots
@@ -376,9 +389,11 @@ host/
   agent.py                Laptop command line client (pyserial)
   test_codec.py           Codec test, no pyserial needed
   test_database.py        Loan database test, no hardware needed
-scripts/                  CI configuration and native test helpers
+  measure.py              Stage 8 guided/automated measurements
+  test_measure.py         Measurement collector regression tests
+scripts/                  CI, native tests and source packaging
 tests/                    Native loan-manager, protocol and controller tests
-docs/                     CI and protocol documentation
+docs/                     Design, hardware, protocol, testing and submission
 .github/workflows/        GitHub Actions workflows
 .clang-format             C formatting configuration
 ```
@@ -388,7 +403,8 @@ docs/                     CI and protocol documentation
 The station holds loans in RAM and requires reconciliation after restart; the
 dashboard's database keeps the history and flags loans lost in a restart for the
 TA to settle. The station cannot identify students: the TA checks ID at the desk.
-Wi-Fi and OTA updates are not implemented. Hardware behaviour and timing still need validation
+Optional Wi-Fi TCP is implemented; OTA, MQTT/cloud reporting and production-grade
+authentication are out of scope. Hardware behaviour and timing still need validation
 on the connected station; build results alone do not establish real-time deadlines.
 
 Keep this README aligned with changes to behaviour, wiring, configuration and
@@ -398,6 +414,13 @@ when a change affects the development workflow.
 ## License
 
 See [LICENSE](LICENSE) for the GNU General Public License, version 3.
+
+## Submission
+
+After reviewing the final commit and collecting evidence, follow
+[docs/SUBMISSION.md](docs/SUBMISSION.md). Run
+`python3 scripts/package-submission.py --out submission/final`
+from a clean committed checkout to create separate embedded and host source ZIPs.
 
 ### Protocol/database compatibility
 
