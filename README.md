@@ -283,6 +283,13 @@ Type `help` at the prompt for the command list. `PORT` can also be a pyserial
 URL such as `socket://localhost:5555`, which is how the firmware was tested in
 QEMU without a board.
 
+## Stage 7: optional Wi-Fi
+
+The same host protocol can run over Wi-Fi TCP (port 5555), with USB as the
+default/fallback and the existing FreeRTOS core split preserved. Follow
+[Stage 7 setup and verification](docs/STAGE7.md) for private credential
+configuration, reconnect behaviour and hardware acceptance tests.
+
 ## Native tests
 
 The loan-manager tests run without an ESP32 or ESP-IDF. From the repository root,

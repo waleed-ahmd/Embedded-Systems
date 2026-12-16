@@ -1,15 +1,15 @@
 /*
- * Communication task: the only code that touches UART0, the FireBeetle's USB port.
+ * Communication task: owns UART0 and the optional Wi-Fi TCP session.
  * Commands from the laptop go to the controller's command_queue; ACKs, events and
  * status snapshots come back as frames (wire format in proto.h).
  *
- * One loop, no extra tasks: wait up to COMM_WAIT_MS for UART bytes, then send whatever
- * the controller has queued. Nothing here waits on the laptop, so control keeps running
- * with no host connected.
+ * One loop, no extra application tasks: wait up to COMM_WAIT_MS for UART bytes,
+ * poll TCP, then send whatever the controller has queued. Control keeps running
+ * even with no host connected.
  *
  * Duplicate check: the host retries a command with the same seq if its ACK is lost. We
- * remember the seq of the last command forwarded and, once the controller answers, its
- * ACK status. A repeat gets the cached ACK again and is never forwarded twice.
+ * remember the seq and payload of the last command forwarded, then its ACK status
+ * once the controller answers. A repeat gets the cached ACK and is not forwarded twice.
  */
 #include "communication.h"
 #include "config.h"
@@ -18,16 +18,20 @@
 #include "proto.h"
 #include "diagnostics.h"
 #include "event_buffer.h"
+#include "wifi_transport.h"
 #include "esp_random.h"
 #include "esp_system.h"
 #include "esp_task_wdt.h"
 #include "driver/uart.h"
 #include "esp_timer.h"
 #include "esp_log.h"
+#include <string.h>
 
 static const char *TAG = "COMM";
 
 static frame_rx_t rx;   /* static: keeps ~160 bytes of buffer off the task stack */
+static uint32_t tcp_session; /* zero selects USB; a new socket gets a new number */
+static uint32_t route_epoch; /* tracks both USB -> TCP and TCP -> USB changes */
 static uint16_t tx_seq; /* one sequence counter for everything we send */
 
 static event_buffer_t history; /* what a reconnecting host can ask for */
@@ -36,15 +40,26 @@ static uint32_t boot_id;
 /* the last command forwarded to the controller */
 static bool last_valid; /* false until the first command */
 static uint16_t last_seq;
-static uint8_t last_type;  /* a new host could reuse a seq by chance, so match the type too */
+static uint8_t last_type;
+static uint8_t last_payload[MSG_MAX_PAYLOAD];
+static uint8_t last_payload_len;
 static bool last_answered; /* the controller's ACK has come back */
 static uint8_t last_status;
+static bool last_tcp;
+static uint32_t ack_epoch;
 
 static void send_msg(const msg_t *m)
 {
     static uint8_t wire[FRAME_MAX_WIRE];
     size_t n = frame_encode(m, wire);
-    uart_write_bytes(PROTO_UART, wire, n);
+    if (tcp_session)
+    {
+        wifi_transport_write(wire, n);
+    }
+    else
+    {
+        uart_write_bytes(PROTO_UART, wire, n);
+    }
 }
 
 static void send_ack(uint16_t acked_seq, uint8_t status)
@@ -159,13 +174,22 @@ static void handle(const station_queues_t *q, const msg_t *m)
         send_ack(cmd.seq, ACK_OK);
         return;
     }
-    if (last_valid && cmd.seq == last_seq && cmd.type == last_type)
+    /* A new host may reuse a sequence number with different command details. */
+    if (last_valid && last_tcp == (tcp_session != 0) && cmd.seq == last_seq && cmd.type == last_type &&
+        m->payload_len == last_payload_len && memcmp(m->payload, last_payload, last_payload_len) == 0)
     {
+        ack_epoch = route_epoch; /* a reconnect retry can receive its pending ACK */
         if (last_answered)
         {
             send_ack(cmd.seq, last_status);
         }
         return; /* otherwise the controller's ACK is still on its way */
+    }
+    /* Do not replace a pending ACK when a different host takes over. */
+    if (last_valid && !last_answered)
+    {
+        send_ack(cmd.seq, ACK_BUSY);
+        return;
     }
     station_command_t sc = {
         .type = command_type(cmd.type),
@@ -182,7 +206,23 @@ static void handle(const station_queues_t *q, const msg_t *m)
     last_valid = true;
     last_seq = cmd.seq;
     last_type = cmd.type;
+    last_payload_len = m->payload_len;
+    memcpy(last_payload, m->payload, last_payload_len);
     last_answered = false;
+    last_tcp = tcp_session != 0;
+    ack_epoch = route_epoch;
+}
+
+static void read_frames(const station_queues_t *q, const uint8_t *buf, int n)
+{
+    for (int i = 0; i < n; i++)
+    {
+        msg_t m;
+        if (frame_rx_byte(&rx, buf[i], &m))
+        {
+            handle(q, &m);
+        }
+    }
 }
 
 static void read_uart(const station_queues_t *q)
@@ -209,14 +249,11 @@ static void read_uart(const station_queues_t *q)
             n += got;
         }
     }
-    for (int i = 0; i < n; i++)
+    if (!tcp_session)
     {
-        msg_t m;
-        if (frame_rx_byte(&rx, buf[i], &m))
-        {
-            handle(q, &m);
-        }
+        read_frames(q, buf, n);
     }
+    /* While TCP owns the link, discard USB commands rather than run two hosts. */
 }
 
 void communication_task(void *pvParameters)
@@ -246,12 +283,27 @@ void communication_task(void *pvParameters)
     ESP_LOGI(TAG, "starting protocol on UART0: logging off from here");
     esp_log_level_set("*", ESP_LOG_NONE);
 
+    wifi_transport_init(); /* no association/DHCP wait, USB remains available */
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
     for (;;)
     {
         ESP_ERROR_CHECK(esp_task_wdt_reset());
         diag_hang_point(DIAG_TASK_COMM);
-        read_uart(q);
+        uint32_t next_session = wifi_transport_poll();
+        bool changed = next_session != tcp_session;
+        if (changed)
+        {
+            tcp_session = next_session;
+            ++route_epoch;
+            frame_rx_init(&rx);
+            uart_flush_input(PROTO_UART);
+        }
+        read_uart(q); /* still the bounded wait, even if TCP is active */
+        if (tcp_session)
+        {
+            uint8_t buf[64];
+            read_frames(q, buf, wifi_transport_read(buf, sizeof buf));
+        }
 
         while (xQueueReceive(q->ack_queue, &ack, 0) == pdTRUE)
         {
@@ -262,7 +314,11 @@ void communication_task(void *pvParameters)
                 last_answered = true;
                 last_status = status;
             }
-            send_ack(seq, status);
+            /* Never deliver an old host's ACK to a new transport/session. */
+            if (ack_epoch == route_epoch)
+            {
+                send_ack(seq, status);
+            }
         }
 
         /* Take the snapshot before draining events: the controller queues an event
@@ -278,7 +334,7 @@ void communication_task(void *pvParameters)
         /* send each new snapshot, and at least every STATUS_PERIOD_MS as a heartbeat */
         int64_t now_us = esp_timer_get_time();
         bool due = now_us - last_status_us >= (int64_t)STATUS_PERIOD_MS * 1000;
-        if (latest.sensors_ready && (fresh || due))
+        if (latest.sensors_ready && (fresh || due || changed))
         {
             history_t about = {.boot_id = boot_id,
                                .first_event = event_buffer_first(&history),
@@ -289,5 +345,6 @@ void communication_task(void *pvParameters)
             send_msg(&m);
             last_status_us = now_us;
         }
+        vTaskDelay(1); /* let Core 0 idle run even under continuous UART traffic */
     }
 }

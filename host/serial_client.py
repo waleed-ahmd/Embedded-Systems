@@ -1,5 +1,5 @@
 """
-Serial link to the LabDock RT station, shared by the CLI (agent.py) and the dashboard (app.py).
+USB serial or TCP link to the LabDock RT station, shared by the CLI (agent.py) and the dashboard (app.py).
 
 A reader thread splits incoming bytes into frames and calls back:
     on_status(dict)            every STATUS (on each change and at least once a second)
@@ -67,6 +67,7 @@ class Link:
         import serial                     # imported here so the codec is testable without it
         self.serial = serial
         self.port = port
+        self.is_tcp = port.startswith("socket://")
         self.corrupt = corrupt
         self.on_status = on_status or _ignore
         self.on_event = on_event or _ignore
@@ -88,6 +89,7 @@ class Link:
         self.ser = None
         try:
             self.ser = self._open()
+            self.opened_at = time.time()
         except serial.SerialException:
             if not wait_for_port:
                 raise
@@ -95,7 +97,8 @@ class Link:
         self.thread.start()
 
     def _open(self):
-        return self.serial.serial_for_url(self.port, BAUD, timeout=0.1)
+        return self.serial.serial_for_url(self.port, BAUD, timeout=0.1,
+                                          **({"write_timeout": 0.2} if self.is_tcp else {}))
 
     def close(self):
         self.running = False
@@ -130,9 +133,14 @@ class Link:
             except self.serial.SerialException:
                 continue
             self.stats["reconnects"] += 1
-            self.last_rx = time.time()    # give the station LINK_TIMEOUT_S to speak
+            self.opened_at = self.last_rx = time.time()  # give the station LINK_TIMEOUT_S to speak
             self.on_log("port open again")
             return
+
+    def _status_expired(self, now):
+        # Even a new TCP socket that never receives STATUS must be reopened.
+        # ACKs/events are not a heartbeat and cannot extend this deadline.
+        return now - (self.status_time or self.opened_at) > LINK_TIMEOUT_S
 
     def reader(self):
         frames = FrameReader()
@@ -150,11 +158,15 @@ class Link:
                 self.reopen(err)
                 frames.reset()            # half a frame from before the drop is useless
                 continue
-            if self.up and time.time() - self.status_time > LINK_TIMEOUT_S:
+            if not self.is_tcp and self.up and self._status_expired(time.time()):
                 self._set_up(False, f"no fresh STATUS for {LINK_TIMEOUT_S:.0f} s")
             for body in frames.feed(data):
                 self.on_frame(body)
             self.stats["too_long"] = frames.too_long
+            if self.is_tcp and self._status_expired(time.time()):
+                # A half-open TCP connection can otherwise remain silent indefinitely.
+                self.reopen(f"no fresh STATUS for {LINK_TIMEOUT_S:.0f} s")
+                frames.reset()
 
     def on_frame(self, body):
         try:

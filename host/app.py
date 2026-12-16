@@ -151,7 +151,7 @@ class Station:
         self.link_state = {"state": state, "detail": detail, "since": time.time()}
         self.hub.publish({"type": "link", "link": self.link_state})
         text = {"up": "link up: station connected", "down": f"link down: {detail}",
-                "reopening": f"serial port lost: {detail}"}[state]
+                "reopening": f"station transport lost: {detail}"}[state]
         self._event(self.db.log_note("link", text))
 
     def on_log(self, text):
@@ -187,7 +187,7 @@ class Station:
         link = self.link
         status = link.status if link else None
         if status is None or not link.up:
-            raise HTTPException(503, "Waiting for fresh station status. Check the USB cable.")
+            raise HTTPException(503, "Waiting for fresh station status. Check the USB cable or Wi-Fi connection.")
         return status
 
     def _send(self, kind, mtype, payload=b"", log=None):
@@ -353,7 +353,7 @@ def create_app(station: Station) -> FastAPI:
 
 def main():
     ap = argparse.ArgumentParser(description="LabDock RT TA dashboard")
-    ap.add_argument("port", help="serial port, or a pyserial URL like socket://localhost:5555")
+    ap.add_argument("port", help="USB serial port, or socket://ESP32-IP:5555 for Wi-Fi")
     ap.add_argument("--db", default=os.path.join(HERE, "labdock.db"), help="SQLite file")
     ap.add_argument("--http-port", type=int, default=8000)
     ap.add_argument("--listen", default="127.0.0.1",

@@ -9,6 +9,7 @@ idf_component_register(
         "proto.c"
         "diagnostics.c"
         "event_buffer.c"
+        "wifi_transport.c"
 
     INCLUDE_DIRS
         "."
@@ -20,4 +21,9 @@ idf_component_register(
         log
         esp_timer
         esp_hw_support
+        esp_wifi
+        esp_event
+        esp_netif
+        nvs_flash
+        lwip
 )

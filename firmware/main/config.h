@@ -73,7 +73,11 @@
 
 #define SENSOR_TASK_STACK_SIZE 4096U
 #define CONTROL_TASK_STACK_SIZE 4096U
+#if __has_include("secrets.h")
+#define COMM_TASK_STACK_SIZE 6144U /* network setup needs additional stack; verify high-water mark */
+#else
 #define COMM_TASK_STACK_SIZE 4096U
+#endif
 #define LOAD_TASK_STACK_SIZE 2048U
 
 /* =========================================================
@@ -92,7 +96,7 @@
 
 #define CONTROL_WAIT_MS 20U
 #define SENSOR_RECHECK_MS 10U
-#define COMM_WAIT_MS 20U /* longest wait for UART bytes: bounds ACK latency */
+#define COMM_WAIT_MS 20U /* bounded UART read; communication also yields one tick */
 
 /* =========================================================
  * Host Protocol Configuration
