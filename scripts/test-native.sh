@@ -19,6 +19,7 @@ python3 tests/test_communication.py
 python3 tests/test_diagnostics.py
 python3 tests/test_wifi_transport.py
 python3 host/test_codec.py
+python3 host/test_measure.py
 python3 host/test_database.py
 # Separate executable for coverage: no mixing sanitizer and coverage data.
 rm -f build_ci/native/*.gcda build_ci/native/*.gcno

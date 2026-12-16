@@ -103,7 +103,17 @@ int main(void)
     now=0x200000001LL; diag_output_done(first);
     diag_collect(&figures);
     assert(!level && figures.latency_last_us < 3 && figures.latency_misses == 0);
-    puts("PASS: timing GPIO overlap, queued edges, bounce expiry and clock wrap");
+    unsigned before = figures.latency_samples;
+    now=0x200100000LL; diag_edge_mark(); first=diag_edge_take();
+    now+=100000; diag_output_done(first);
+    diag_collect(&figures);
+    assert(figures.latency_samples == before+1 && figures.latency_misses == 0);
+    now+=1000; diag_edge_mark(); first=diag_edge_take();
+    now+=100001; diag_output_done(first);
+    diag_collect(&figures);
+    assert(figures.latency_samples == before+2 && figures.latency_misses == 1);
+    assert(figures.latency_last_us == 100001 && figures.latency_max_us == 100001);
+    puts("PASS: timing GPIO overlap, queued edges, bounce expiry, wrap and coherent deadline counters");
     return 0;
 }
 '''
