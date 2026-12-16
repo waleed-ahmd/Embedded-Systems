@@ -56,6 +56,7 @@ HARNESS = r"""
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/select.h>
 #include "lwip/sockets.h"
 
 const char wifi_base[] = "wifi", ip_base[] = "ip";
@@ -94,6 +95,12 @@ static int connect_host(void)
     assert(connect(fd, (struct sockaddr *)&addr, sizeof addr) == 0);
     return fd;
 }
+static void wait_for_network(void)
+{
+    struct timeval delay = {.tv_sec = 0, .tv_usec = 1000};
+    select(0, NULL, NULL, NULL, &delay);
+}
+
 int main(void)
 {
     uint8_t bytes[64] = {0};
@@ -112,11 +119,22 @@ int main(void)
     assert(recv(other, bytes, sizeof bytes, 0) == 0);
     close(other);
     assert(send(host, "abc", 3, 0) == 3);
-    assert(wifi_transport_read(bytes, sizeof bytes) == 3 && memcmp(bytes, "abc", 3) == 0);
+    int received = 0;
+    for (unsigned attempt = 0; attempt < 1000 && received < 3; ++attempt)
+    {
+        received += wifi_transport_read(bytes + received, 3 - received);
+        if (received < 3) wait_for_network();
+    }
+    assert(received == 3 && memcmp(bytes, "abc", 3) == 0);
     wifi_transport_write((const uint8_t *)"xyz", 3);
     assert(recv(host, bytes, sizeof bytes, 0) == 3 && memcmp(bytes, "xyz", 3) == 0);
     close(host);
-    assert(wifi_transport_read(bytes, sizeof bytes) == 0);
+    for (unsigned attempt = 0; attempt < 1000; ++attempt)
+    {
+        assert(wifi_transport_read(bytes, sizeof bytes) == 0);
+        if (wifi_transport_poll() == 0) break;
+        wait_for_network();
+    }
     assert(wifi_transport_poll() == 0);
     host = connect_host();
     uint32_t second = wifi_transport_poll();
@@ -147,6 +165,9 @@ with tempfile.TemporaryDirectory() as tmp:
     (path / "lwip").mkdir()
     (path / "lwip/sockets.h").write_text(
         '#include <sys/socket.h>\n#include <netinet/in.h>\n#include <netinet/tcp.h>\n#include <unistd.h>\n'
+        # Darwin uses TCP_KEEPALIVE for the idle time; ESP-IDF and Linux use TCP_KEEPIDLE.
+        '#if defined(__APPLE__) && !defined(TCP_KEEPIDLE)\n'
+        '#define TCP_KEEPIDLE TCP_KEEPALIVE\n#endif\n'
     )
     # Isolate from a developer's real, Git-ignored secrets.h.
     source = path / "wifi_transport.c"

@@ -8,8 +8,8 @@
  * even with no host connected.
  *
  * Duplicate check: the host retries a command with the same seq if its ACK is lost. We
- * remember the seq of the last command forwarded and, once the controller answers, its
- * ACK status. A repeat gets the cached ACK again and is never forwarded twice.
+ * remember the seq and payload of the last command forwarded, then its ACK status
+ * once the controller answers. A repeat gets the cached ACK and is not forwarded twice.
  */
 #include "communication.h"
 #include "config.h"
@@ -25,6 +25,7 @@
 #include "driver/uart.h"
 #include "esp_timer.h"
 #include "esp_log.h"
+#include <string.h>
 
 static const char *TAG = "COMM";
 
@@ -39,7 +40,9 @@ static uint32_t boot_id;
 /* the last command forwarded to the controller */
 static bool last_valid; /* false until the first command */
 static uint16_t last_seq;
-static uint8_t last_type;  /* a new host could reuse a seq by chance, so match the type too */
+static uint8_t last_type;
+static uint8_t last_payload[MSG_MAX_PAYLOAD];
+static uint8_t last_payload_len;
 static bool last_answered; /* the controller's ACK has come back */
 static uint8_t last_status;
 static bool last_tcp;
@@ -171,7 +174,9 @@ static void handle(const station_queues_t *q, const msg_t *m)
         send_ack(cmd.seq, ACK_OK);
         return;
     }
-    if (last_valid && last_tcp == (tcp_session != 0) && cmd.seq == last_seq && cmd.type == last_type)
+    /* A new host may reuse a sequence number with different command details. */
+    if (last_valid && last_tcp == (tcp_session != 0) && cmd.seq == last_seq && cmd.type == last_type &&
+        m->payload_len == last_payload_len && memcmp(m->payload, last_payload, last_payload_len) == 0)
     {
         ack_epoch = route_epoch; /* a reconnect retry can receive its pending ACK */
         if (last_answered)
@@ -201,6 +206,8 @@ static void handle(const station_queues_t *q, const msg_t *m)
     last_valid = true;
     last_seq = cmd.seq;
     last_type = cmd.type;
+    last_payload_len = m->payload_len;
+    memcpy(last_payload, m->payload, last_payload_len);
     last_answered = false;
     last_tcp = tcp_session != 0;
     ack_epoch = route_epoch;
