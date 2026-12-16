@@ -271,7 +271,10 @@ class LoanDB:
                      "checkout not seen live (laptop was disconnected); recovered from status"))
                 notes.append(f"recovered loan {loan_id} from station status")
             else:
-                due = now_iso(now + loan["left_s"]) if loan["left_s"] > 0 else row["due_at"]
+                # Only refine estimates for status-only loans. Event deadlines are
+                # based on the device clock, not rounded remaining seconds.
+                estimated = row["out_bay"] is None and (row["note"] or "").endswith("recovered from status")
+                due = now_iso(now + loan["left_s"]) if estimated and loan["left_s"] > 0 else row["due_at"]
                 self.conn.execute("UPDATE loans SET overdue = ?, due_at = ? WHERE id = ?",
                                   (loan["overdue"], due, row["id"]))
         for loan_id, row in mine.items():
@@ -371,7 +374,10 @@ class LoanDB:
                     "INSERT INTO loans (boot_id, device_loan_id, student_id, borrower_ref, "
                     "equipment, out_bay, session_id, checked_out_at, due_at, state) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active') "
-                    "ON CONFLICT (boot_id, device_loan_id) DO UPDATE SET out_bay = excluded.out_bay",
+                    "ON CONFLICT (boot_id, device_loan_id) DO UPDATE SET out_bay = excluded.out_bay, "
+                    "checked_out_at = excluded.checked_out_at, due_at = excluded.due_at, "
+                    "session_id = excluded.session_id, note = CASE WHEN loans.state = 'active' "
+                    "THEN NULL ELSE loans.note END",
                     (self.boot_id, e["loan_id"], student["id"] if student else None,
                      e["borrower"], equipment, bay, e["session_id"], at, due))
             elif kind == "return":
@@ -380,7 +386,9 @@ class LoanDB:
                     "late = ?, due_at = ?, note = NULL WHERE boot_id = ? AND device_loan_id = ?",
                     (at, bay, e["late"], due, self.boot_id, e["loan_id"]))
             elif kind == "overdue":
-                self.conn.execute("UPDATE loans SET overdue = 1, due_at = ? WHERE boot_id = ? AND "
+                self.conn.execute("UPDATE loans SET overdue = 1, due_at = ?, note = CASE WHEN state = 'active' "
+                                  "AND note LIKE '%recovered from status' THEN NULL ELSE note END "
+                                  "WHERE boot_id = ? AND "
                                   "device_loan_id = ?", (due, self.boot_id, e["loan_id"]))
             elif kind in ("session_finished", "session_expired"):
                 self.conn.execute(

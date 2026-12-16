@@ -184,9 +184,11 @@ class Station:
     # ---- commands from the TA (FastAPI worker threads) ----
 
     def _status_or_fail(self):
-        if not self.link or self.link.status is None or not self.link.up:
-            raise HTTPException(503, "The station isn't connected. Check the USB cable.")
-        return self.link.status
+        link = self.link
+        status = link.status if link else None
+        if status is None or not link.up:
+            raise HTTPException(503, "Waiting for fresh station status. Check the USB cable.")
+        return status
 
     def _send(self, kind, mtype, payload=b"", log=None):
         self._status_or_fail()
