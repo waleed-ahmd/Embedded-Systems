@@ -3,7 +3,7 @@
 LabDock RT TA dashboard: a local web app for checking equipment out and in.
 
     pip install -r host/requirements.txt
-    python3 host/app.py /dev/cu.usbserial-XXXX --seed-demo
+    python3 host/app.py /dev/cu.usbserial-XXXX
     open http://localhost:8000
 
 One process owns the serial port and the SQLite database, because a browser can do
@@ -55,7 +55,6 @@ MESSAGES = {
                                      "back any item taken without a checkout, or take out any "
                                      "item pushed in outside a return session."},
     "duration": {p.ACK_BAD_VALUE: "The station refused that loan length."},
-    "sim": {p.ACK_BAD_TYPE: "This firmware reads real switches; the simulator is off."},
 }
 
 
@@ -96,21 +95,22 @@ class Hub:
 class Station:
     """Glue between the serial link, the database and the pages."""
 
-    def __init__(self, port, db, corrupt=0.0):
+    def __init__(self, port, db):
         self.port = port
         self.db = db
-        self.corrupt = corrupt
         self.hub = Hub()
         self.link = None
         self.link_state = {"state": "connecting", "detail": f"opening {port}", "since": time.time()}
         self.replay_asked = 0.0           # host time of the last GET_EVENTS
         self.replay_batch_end = 0         # number of the last event that request can return
+        self.recovery_attempted = 0.0
+        self.recovery_error = None
         self.last_session_tried = 0       # session ids must increase, even after a lost ACK
         self.cmd_lock = threading.Lock()  # one TA command at a time
 
     def start(self, loop):
         self.hub.loop = loop
-        self.link = Link(self.port, self.corrupt, on_status=self.on_status, on_event=self.on_event,
+        self.link = Link(self.port, on_status=self.on_status, on_event=self.on_event,
                          on_link=self.on_link, on_log=self.on_log, wait_for_port=True)
 
     def stop(self):
@@ -123,12 +123,19 @@ class Station:
         try:
             for note in self.db.observe_status(s):
                 self._event(self.db.log_note("repair", note))
+            self.recovery_error = None
+            if s.get("recovery_pending") and self.link and time.monotonic() - self.recovery_attempted > 1:
+                payload = self.db.recovery_request(s)
+                self.recovery_attempted = time.monotonic()
+                if payload is not None:
+                    self.link.post(p.RESTORE, payload)
             # Fetch missed events. post() does not block this reader thread; if the request
             # or a reply is lost, the next STATUS asks again.
             after = self.db.replay_after(s)
             if after is not None and self.link and time.time() - self.replay_asked > 0.3:
                 self.request_events(after)
         except Exception as err:          # never let a DB problem stop the serial reader
+            self.recovery_error = str(err)
             self.on_log(f"database: {err}")
         self.hub.publish({"type": "status", "status": self.view(s)})
 
@@ -172,7 +179,7 @@ class Station:
                  "pending": bool(s["pending"] >> i & 1)} for i, name in enumerate(p.BAYS)]
         loans = [dict(loan, equipment=p.EQUIPMENT.get(loan["type"], "?"),
                       name=names.get(loan["borrower"])) for loan in s["loans"]]
-        return dict(s, bays=bays, loans=loans, mode_name=p.MODES[s["mode"]] if s["mode"] < 3 else "?",
+        return dict(s, recovery_error=self.recovery_error, bays=bays, loans=loans, mode_name=p.MODES[s["mode"]] if s["mode"] < 3 else "?",
                     borrower_name=names.get(s["borrower"]))
 
     def snapshot(self):
@@ -188,6 +195,8 @@ class Station:
         status = link.status if link else None
         if status is None or not link.up:
             raise HTTPException(503, "Waiting for fresh station status. Check the USB cable or Wi-Fi connection.")
+        if not self.db.recovery_ready(status) or self.recovery_error:
+            raise HTTPException(503, self.recovery_error or "Restoring saved loans. Please wait.")
         return status
 
     def _send(self, kind, mtype, payload=b"", log=None):
@@ -238,11 +247,6 @@ class StudentRef(BaseModel):
 
 class Duration(BaseModel):
     seconds: int = Field(ge=p.LOAN_DURATION_MIN_S, le=p.LOAN_DURATION_MAX_S)
-
-
-class SimBay(BaseModel):
-    bay: str
-    present: bool
 
 
 class Resolve(BaseModel):
@@ -310,14 +314,6 @@ def create_app(station: Station) -> FastAPI:
                              p.loan_duration_payload(body.seconds),
                              log=f"TA set new loans to {body.seconds} s")
 
-    @app.post("/api/sim")
-    def sim(body: SimBay):
-        try:
-            bay = p.parse_bay(body.bay)
-        except ValueError as err:
-            raise HTTPException(400, str(err))
-        return station._send("sim", p.SIM_BAY, p.sim_bay_payload(bay, body.present))
-
     @app.get("/api/loans")
     def loans(state: str = ""):
         return db.loans(state or None)
@@ -358,15 +354,11 @@ def main():
     ap.add_argument("--http-port", type=int, default=8000)
     ap.add_argument("--listen", default="127.0.0.1",
                     help="address to serve on (default: this laptop only)")
-    ap.add_argument("--seed-demo", action="store_true", help="add fictional demo students")
-    ap.add_argument("--corrupt", type=float, default=0.0, help="flip bits in this share of frames")
     args = ap.parse_args()
 
     import uvicorn
     db = LoanDB(args.db)
-    if args.seed_demo:
-        print(f"added {db.seed_demo()} demo students")
-    station = Station(args.port, db, args.corrupt)
+    station = Station(args.port, db)
     print(f"LabDock RT dashboard on http://{args.listen}:{args.http_port}  (station: {args.port})")
     try:
         uvicorn.run(create_app(station), host=args.listen, port=args.http_port, log_level="warning")

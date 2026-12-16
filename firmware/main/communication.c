@@ -107,6 +107,8 @@ static command_type_t command_type(uint8_t msg_type)
         return COMMAND_FINISH_SESSION;
     case MSG_SET_LOAN_DURATION:
         return COMMAND_SET_LOAN_DURATION;
+    case MSG_RESTORE:
+        return COMMAND_RESTORE;
     case MSG_CLEAR_FAULT:
         return COMMAND_CLEAR_FAULT;
     case MSG_GET_STATUS: /* the controller ACKs it and publishes a fresh STATUS */
@@ -158,18 +160,9 @@ static void handle(const station_queues_t *q, const msg_t *m)
         send_ack(cmd.seq, status);
         return;
     }
-    /* setting a bay twice is harmless, so SIM_BAY skips the duplicate check */
-    if (cmd.type == MSG_SIM_BAY)
+    if (cmd.type == MSG_RESTORE && cmd.recovery.boot_id != boot_id)
     {
-        esp_err_t err = hardware_sim_set((item_id_t)cmd.bay, cmd.present);
-        if (err == ESP_OK)
-        {
-            send_ack(cmd.seq, ACK_OK);
-        }
-        else
-        {
-            send_ack(cmd.seq, err == ESP_ERR_NOT_SUPPORTED ? ACK_BAD_TYPE : ACK_BAD_VALUE);
-        }
+        send_ack(cmd.seq, ACK_MISMATCH);
         return;
     }
     /* History and diagnostics never touch station state, so they are answered here. */
@@ -177,15 +170,6 @@ static void handle(const station_queues_t *q, const msg_t *m)
     {
         replay_events(cmd.after_event);
         send_ack(cmd.seq, ACK_OK);
-        return;
-    }
-    if (cmd.type == MSG_TEST_HANG)
-    {
-        send_ack(cmd.seq, FAULT_INJECTION ? ACK_OK : ACK_BAD_TYPE);
-        if (FAULT_INJECTION)
-        {
-            diag_request_hang(cmd.task);
-        }
         return;
     }
     if (cmd.type == MSG_SET_LOAD)
@@ -232,6 +216,7 @@ static void handle(const station_queues_t *q, const msg_t *m)
         .session_id = cmd.session_id,
         .borrower_id = cmd.borrower_id,
         .duration_s = cmd.duration_s,
+        .recovery = cmd.recovery,
     };
     if (xQueueSend(q->command_queue, &sc, 0) != pdTRUE)
     {
@@ -323,7 +308,7 @@ void communication_task(void *pvParameters)
     for (;;)
     {
         ESP_ERROR_CHECK(esp_task_wdt_reset());
-        diag_hang_point(DIAG_TASK_COMM);
+
         uint32_t next_session = wifi_transport_poll();
         bool changed = next_session != tcp_session;
         if (changed)

@@ -13,7 +13,7 @@
 
 void diag_init(void);
 
-/* A switch moved (ISR or simulator). Only the first edge of a burst is kept. */
+/* A switch moved (ISR). Only the first edge of a burst is kept. */
 void diag_edge_mark(void);
 /* The time of that edge, or 0 if none. The caller now owns the measurement. */
 uint32_t diag_edge_take(void);
@@ -31,8 +31,4 @@ void diag_collect(diag_t *out);
 size_t diag_runtime_stats(const char **report);
 
 void diag_set_load(bool on);
-/* Watchdog test: ask a station task (DIAG_TASK_*) to stop for good. */
-void diag_request_hang(int index);
-/* Each station task calls this once per loop. Never returns if a hang was asked for. */
-void diag_hang_point(int index);
 void load_task(void *pvParameters);

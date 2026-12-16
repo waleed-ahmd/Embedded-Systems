@@ -103,13 +103,12 @@ class RuntimeReport:
 
 
 class Link:
-    def __init__(self, port, corrupt=0.0, on_status=None, on_event=None, on_link=None,
+    def __init__(self, port, on_status=None, on_event=None, on_link=None,
                  on_log=None, wait_for_port=False):
         import serial                     # imported here so the codec is testable without it
         self.serial = serial
         self.port = port
         self.is_tcp = port.startswith("socket://")
-        self.corrupt = corrupt
         self.on_status = on_status or _ignore
         self.on_event = on_event or _ignore
         self.on_link = on_link or _ignore
@@ -248,14 +247,10 @@ class Link:
             self.on_log(f"malformed message type {mtype}")
 
     def write(self, frame):
-        out = bytearray(frame)
-        if random.random() < self.corrupt:    # simulate a noisy link
-            i = random.randrange(len(out) - 1)
-            out[i] ^= 1 << random.randrange(8)
         try:
             with self.seq_lock:           # never interleave two frames
                 if self.ser:
-                    self.ser.write(out)
+                    self.ser.write(frame)
         except (self.serial.SerialException, OSError):
             pass                          # the reader thread is already reopening the port
 

@@ -16,9 +16,9 @@ HARNESS = r'''
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#define FAULT_INJECTION 0
 static uint32_t tcp_session = 1, route_epoch = 1;
 static uint16_t tx_seq;
+static uint32_t boot_id = 123;
 static unsigned forwarded, acknowledgements;
 static bool queue_full;
 static uint8_t received_status;
@@ -37,10 +37,7 @@ static int xQueueSend(QueueHandle_t q, const void *value, unsigned wait)
     ++forwarded;
     return pdTRUE;
 }
-esp_err_t hardware_sim_set(item_id_t bay, bool present)
-{ (void)bay; (void)present; return ESP_OK; }
 static void replay_events(uint32_t after) { (void)after; }
-static void diag_request_hang(int task) { (void)task; }
 static void diag_set_load(bool on) { (void)on; }
 static void diag_collect(diag_t *out) { *out = (diag_t){0}; }
 static char report[300];
@@ -69,6 +66,13 @@ TEST = r'''
 int main(void)
 {
     station_queues_t queues = {0};
+    msg_t restore = {.version = PROTO_VERSION, .type = MSG_RESTORE, .seq = 42, .payload_len = 13};
+    put_u32(restore.payload, boot_id + 1);
+    put_u32(restore.payload + 4, 99);
+    handle(&queues, &restore);
+    assert(forwarded == 0 && acknowledgements == 1 && received_status == ACK_MISMATCH);
+    acknowledgements = 0;
+
     msg_t command = {.version = PROTO_VERSION, .type = MSG_START_CHECKOUT,
                      .seq = 42, .payload_len = 8, .payload = {1, 0, 0, 0, 101, 0, 0, 0}};
     handle(&queues, &command);

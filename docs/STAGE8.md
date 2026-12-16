@@ -23,17 +23,10 @@ sessions. It does not update SQLite. Return all equipment and reconcile the
 test station before reconnecting the real dashboard. If interrupted, inspect
 the actual state with the agent; don't automatically reset or clear loans.
 
-In firmware/main/config.h verify `SIMULATE_SENSORS`:
-- 0 reads real GPIO switches; enable only LEDs actually wired and tested.
-- 1 uses the existing SIM_BAY command to exercise the ESP32 firmware's sensing
-  and control, but bypasses physical inputs/ISR. Do not describe that as a physical
-  switch measurement. Never use --mode physical with this firmware.
-
-The ZIP baseline currently selects simulated sensors, green LED only, test
-3-second loans and fault injection. Stage 8 preserves these settings, because
-the wiring and real available LEDs have to be confirmed by the team. For the
-physical demo with all three LEDs actually connected, enable all three and set
-SIMULATE_SENSORS to 0; rebuild and flash.
+The firmware reads real GPIO switches and enables all three wired LEDs. Verify
+pin assignments and mechanical operation against [HARDWARE.md](HARDWARE.md).
+New loans default to two hours. The runner supports physical cycles and passive
+observation; it cannot change switch readings through the protocol.
 
 From the activated ESP-IDF environment:
 
@@ -52,13 +45,14 @@ is USB or Wi-Fi. Save genuine size output (e.g. run `mkdir -p ../measurements` a
 `idf.py size > ../measurements/size.txt` from firmware/). Do not publish any private credentials
 or actual student records. Keep the ESP32 powered during disconnect testing.
 
-## Fast smoke test (simulated build on actual ESP32)
+## Fast smoke test (physical ESP32)
 
+Place all four items in their bays. Follow each prompt to remove or insert the selected item.
 Close the dashboard, change PORT to the real serial port (Mac: usually
 /dev/cu.usbserial-..., Windows: COMx). Use a new --out directory per run.
 
 ```sh
-python3 host/measure.py PORT --mode simulated --condition smoke --bay B01 --cycles 2 --confirm-test-station --out measurements/smoke
+python3 host/measure.py PORT --mode physical --condition smoke --bay B01 --cycles 2 --confirm-test-station --out measurements/smoke
 ```
 
 Four switch timing samples are expected: checkout and return per cycle. The
@@ -94,7 +88,8 @@ load OFF even if the run aborts. If that fails, use agent.py load off before
 testing again.
 
 For genuine overdue decision timing, use the existing short test loan
-duration (1–15 seconds), e.g. the default 3-second demo:
+duration (1–15 seconds). Before the run, use `duration 3` in the agent,
+then close it. Restore `duration 7200` after the experiment:
 
 ```sh
 python3 host/measure.py PORT --mode physical --condition overdue --bay B01 --cycles 3 --overdue --confirm-test-station --out measurements/overdue-B01
@@ -108,8 +103,9 @@ use independent timing instrumentation for the actual output deadline.
 
 ## Offline recovery and observation
 
-Observer mode does not start sessions or simulate switches. You can observe an
-existing demonstration loan. First use the agent to make a test loan whose
+Observer mode does not start sessions or change switch readings. You can observe an
+existing demonstration loan. After a restart, open the dashboard to complete database recovery, then close it.
+First use the agent to make a test loan whose
 duration is long enough to switch to the observer and disconnect Wi-Fi
 (e.g. 30 seconds; use the existing duration command). Close the agent.
 Start the observer while the loan is still active:
@@ -168,7 +164,7 @@ not GPIO response.
 The 100 ms switch limit is applied to the firmware's microsecond samples.
 The overdue event uses millisecond fields (with 32-bit wrap handled); report
 the coarser timestamp resolution. The software edge timestamp begins when
-the ISR/simulator marks an edge, not the physical electrical transition.
+the ISR marks an edge, not the physical electrical transition.
 Multiple simultaneous edges can coalesce. Test one bay at a time; the GPIO23
 signal is high while edge processing is outstanding, so also check with a
 logic analyser if available. Compare selected switch GPIO to GPIO23 and/or
@@ -190,18 +186,14 @@ bounce, shared locks and Wi-Fi activity still matter.
 | Malformed frames / duplicate commands | Reject invalid or avoid duplicate effect | Pending |
 | Wi-Fi off / on with active loan | Same boot, overdue locally, recover events | Pending |
 | USB fallback after TCP closure | Fresh status and working command | Pending |
-| Watchdog test (test station only) | New boot ID/reset reason, safe reconciliation | Pending |
 | Flash/RAM/stack/CPU | idf.py size, DIAG stack/interval CPU, and separate `runtime cpu-runtime.txt` capture from vTaskGetRunTimeStats() | Pending |
 
-For the watchdog, use the existing agent's `hang controller` on an isolated
-station with no active loans and FAULT_INJECTION enabled; inspect the new
-boot ID, reset reason and reconciliation status after reset. Do not run
-during an active measurement run except as a separately documented fault
-test; a forced reset is not a switch latency observation.
+The watchdog remains active for real task failures. Intentional task-hang
+injection has been removed from the firmware and agent.
 
 The native regression suite now checks the collector with deterministic fake
 inputs as software test fixtures. It does not generate or represent real
 hardware evidence. For Stage 9, copy only reviewed real result files into the
 submission; measurements/ is ignored to prevent accidental commits. If time
 is limited, prioritise a smaller honest sample on each real switch over
-large simulated datasets or fabricated results.
+large datasets or fabricated results.

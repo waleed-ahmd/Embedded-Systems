@@ -16,7 +16,7 @@ wire = COBS( version(1) type(1) seq(2) payload(0..128) crc(2) ) 0x00
 - The CRC is CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF) over version..payload.
   The check value is `"123456789"` → `0x29B1`.
 - Every multi-byte field is little-endian and written byte by byte, never as a C struct.
-- `version` is 3. The station refuses any other version with `ACK_BAD_VERSION`.
+- `version` is 4. The station refuses any other version with `ACK_BAD_VERSION`.
 - Each side numbers its own frames with `seq`. The station uses one counter for
   everything it sends, so a discontinuity can indicate frame loss, transport changes or a restart.
 
@@ -38,7 +38,7 @@ Bays are numbered 0–3: B01, B02, C01, C02.
 | 0x06 | START_CHECKOUT | host → station | u32 session_id, u32 borrower_id | yes |
 | 0x07 | START_RETURN | host → station | u32 session_id, u32 borrower_id | yes |
 | 0x08 | FINISH_SESSION | host → station | u32 session_id | yes |
-| 0x09 | SIM_BAY | host → station | u8 bay, u8 present (0/1) | yes, simulated builds only |
+| 0x09 | Reserved | — | Removed simulated bay command; rejected with BAD_TYPE | — |
 | 0x0A | SET_LOAN_DURATION | host → station | u32 seconds (1–86400) | yes |
 | 0x0B | CLEAR_FAULT | host → station | none | yes |
 
@@ -64,14 +64,14 @@ pending returns are never changed. A station with no fault answers `OK`.
 |---|---|---|
 | 0 | OK | done |
 | 1 | BAD_VERSION | unknown protocol version |
-| 2 | BAD_TYPE | unknown command, or SIM_BAY on a physical build |
+| 2 | BAD_TYPE | unknown or retired command |
 | 3 | BAD_VALUE | wrong length or out-of-range field (or an old session ID) |
 | 4 | BUSY | command queue full or another controller ACK is pending; host retries |
 | 5 | NOT_READY | not reconciled, station fault, a session is already open, or CLEAR_FAULT with items unaccounted for |
 | 6 | NOT_AVAILABLE | nothing left to borrow |
 | 7 | MISMATCH | wrong session ID, or a return for a borrower with no loans |
 
-### STATUS (45 bytes + 14 per active loan)
+### STATUS (49 bytes + 14 per active loan)
 
 | Offset | Field | Notes |
 |---|---|---|
@@ -79,7 +79,7 @@ pending returns are never changed. A station with no fault answers `OK`.
 | 4 | u8 present_mask | bit i = bay i has an item |
 | 5 | u8 attention_mask | bit i = bay needs the operator |
 | 6 | u8 pending_mask | bit i = return waiting for identification |
-| 7 | u8 flags | bit0 sensors ready, bit1 reconciled, bit2 fault, bit3 data-loss fault |
+| 7 | u8 flags | bit0 sensors ready, bit1 reconciled, bit2 fault, bit3 data-loss fault, bit4 waiting for database recovery |
 | 8 | u8 boards_free | available to borrow |
 | 9 | u8 cables_free | available to borrow |
 | 10 | u8 session_mode | 0 idle, 1 checkout, 2 return |
@@ -94,7 +94,8 @@ pending returns are never changed. A station with no fault answers `OK`.
 | 39 | u32 newest_event | number of events this snapshot reflects |
 | 43 | u8 reset_reason | `esp_reset_reason_t` of the last boot |
 | 44 | u8 loan_count | n |
-| 45 | n × loan | u32 loan_id, u32 borrower_id, u8 type (0 board, 1 cable), u8 overdue, u32 left_s |
+| 45 | u32 recovery_id | accepted recovery token; zero until restored |
+| 49 | n × loan | u32 loan_id, u32 borrower_id, u8 type (0 board, 1 cable), u8 overdue, u32 left_s |
 
 ### EVENT (32 bytes)
 
@@ -120,7 +121,7 @@ number order, once each, and remembers the last number per `boot_id`.
 | Type | Name | Direction | Payload |
 | --- | --- | --- | --- |
 | 0x0F | GET_EVENTS | host to station | u32 after: replay up to 16 events numbered after this, then ACK |
-| 0x10 | TEST_HANG | host to station | u8 task (0 sensor, 1 controller, 2 comm): watchdog test |
+| 0x10 | Reserved | — | Removed task-hang command; rejected with BAD_TYPE |
 
 - **Catching up:** when STATUS reports a `newest_event` above the host's last one,
   the host sends GET_EVENTS, and asks again after each full batch. Nothing is
@@ -128,10 +129,8 @@ number order, once each, and remembers the last number per `boot_id`.
 - **Overflow:** the oldest event is overwritten. If `first_event` is more than one
   above the host's last number, the difference is logged as lost events. The
   current loans still come from STATUS.
-- **Reset:** history is lost. The new `boot_id` tells the host to start again from
-  event 1 and to mark open loans as needing a check.
-- TEST_HANG stops the named task for good. The task watchdog resets the chip about
-  3 s later. Set `FAULT_INJECTION` to 0 to refuse it (`BAD_TYPE`).
+- **Reset:** event history is lost. The host restores outstanding database loans
+  through RESTORE before lending resumes; event numbering starts again at 1.
 
 ## Retries and disconnects
 
@@ -141,8 +140,7 @@ number order, once each, and remembers the last number per `boot_id`.
   the last forwarded command, and its reply. A matching retry can recover the
   ACK. Other controller commands receive BUSY while the cached command is pending.
   The cache is not permanent and resets on reboot; session IDs and fresh STATUS
-  are additional safeguards. SIM_BAY is an idempotent setter; history, diagnostics
-  and test-control commands are handled separately.
+  are additional safeguards. History, diagnostics and CPU-load controls are handled separately.
 - STATUS goes out on changes and nominally every second; congestion or a
   disconnected host can delay receipt. The host requires fresh STATUS and
   invalidates readiness after 3 s without it. It retries opening a lost
@@ -179,13 +177,13 @@ starting at zero. Each has its own normal frame sequence and CRC. ACK_OK
 follows the last chunk; an unavailable report gets ACK_NOT_READY. The host
 only displays a complete report after its matching ACK and discards partial
 reports on disconnect. An explicit retry takes a new snapshot at offset zero.
-This extension does not alter any existing version 3 payload. Older firmware
-will answer BAD_TYPE for the new command.
+The runtime report layout is unchanged in version 4. Firmware and host must
+use matching protocol versions.
 
 ## Compatibility and recovery fixes
 
-Protocol version 3 combines four bays and event replay with the Stage 5 safety
-fixes. Update firmware and host together; older protocol versions are rejected.
+Protocol version 4 adds boot-bound database recovery to four-bay operation and
+event replay. Update firmware and host together; older protocol versions are rejected.
 Database upgrades check the boot-ID and replay-cursor columns independently,
 including databases already upgraded by Stage 5.
 
@@ -197,3 +195,30 @@ changes to the default duration cannot rewrite historical deadlines.
 A sensor sequence gap or dropped controller event latches a data-loss fault.
 CLEAR_FAULT and RECONCILE cannot clear it; verify records before restarting.
 Replay recovers events already in the ring, not events lost before reaching it.
+
+## RESTORE (0x13, protocol 4)
+
+One frame carries the entire recovery snapshot; no partial apply commands exist.
+
+| Offset | Field | Notes |
+| --- | --- | --- |
+| 0 | u32 boot_id | target ESP32 boot, checked before queueing |
+| 4 | u32 recovery_id | nonzero token saved transactionally by the host |
+| 8 | u32 reference_ms | uptime from the recent STATUS used to calculate deadlines |
+| 12 | u8 count | 0–4; total payload length must be 13 + 17 × count |
+| 13 | count × record | u32 loan_id, u32 borrower_ref, u8 type, i64 remaining_ms |
+
+Negative remaining time denotes an overdue loan. The controller accounts for the
+reference's elapsed age rather than restarting a duration at receipt. It refuses
+references older than ten seconds, malformed records, duplicate IDs, more than two
+loans per type, missing sensor baselines and data-loss faults. A fresh request can
+retry with the same token and due dates. Accepted tokens appear in STATUS; event
+12 (`recovered`) marks application. A repeated accepted token never reapplies a
+snapshot, including after a restored loan has returned.
+
+While flag bit4 is set, physical readings continue but checkout, return,
+reconciliation and fault clearing are blocked. The controller clears this flag
+only after a valid snapshot; inventory mismatches then use the existing ordinary
+fault flow. An empty snapshot still needs normal full-holder reconciliation.
+See [RECOVERY.md](RECOVERY.md) for SQLite migration, host crash recovery and the
+remaining unsaved-event limitation. All fields are little-endian.

@@ -10,10 +10,10 @@ assert cobs_encode(bytes([0x11, 0x22, 0x00, 0x33])) == bytes([0x03, 0x11, 0x22, 
 assert cobs_encode(bytes(range(1, 255))) == b"\xff" + bytes(range(1, 255)) + b"\x01"
 
 # the shared test vector, also checked byte for byte by tests/test_proto.c
-c_frame = bytes.fromhex("06030602010701010265010103b46700")
+c_frame = bytes.fromhex("06040602010701010265010103ff6f00")
 assert frame_encode(START_CHECKOUT, 0x0102, struct.pack("<II", 7, 101)) == c_frame
 v, t, seq, payload = frame_decode(c_frame[:-1])
-assert (v, t, seq) == (3, START_CHECKOUT, 0x0102) and struct.unpack("<II", payload) == (7, 101)
+assert (v, t, seq) == (4, START_CHECKOUT, 0x0102) and struct.unpack("<II", payload) == (7, 101)
 
 # every single-bit flip is caught (COBS or CRC)
 for i in range(len(c_frame) - 1):
@@ -30,10 +30,12 @@ for i in range(len(c_frame) - 1):
 # STATUS: B01 out on loan to 101, C01 overdue, checkout session 3 open
 status = struct.pack("<IBBBBBBBIIHIHIIIIBB", 123456, 0b1010, 0b000001, 0b000010, 0b011,
                      1, 1, 1, 3, 101, 42, 3, 5, 7200, 55, 1, 9, 6, 2)
+status += struct.pack("<I", 77)
 status += struct.pack("<IIBBI", 1, 101, 0, 0, 2) + struct.pack("<IIBBI", 2, 102, 1, 1, 0)
-assert len(status) == 45 + 2 * 14
+assert len(status) == 49 + 2 * 14
 s = parse_status(status)
 assert not s["data_loss_fault"]
+assert s["recovery_id"] == 77 and not s["recovery_pending"]
 loss_status = bytearray(status)
 loss_status[7] |= 12
 assert parse_status(loss_status)["data_loss_fault"]

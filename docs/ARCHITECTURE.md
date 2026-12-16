@@ -78,8 +78,9 @@ different from ring overwrite; it requires manual verification and reset.
 - Return matches that borrower's oldest active loan of the corresponding type,
   regardless of original bay. Pending unidentified returns do not close loans.
 - An ordinary mismatch freezes new transactions until the holder is accounted
-  for. After restart the controller has no RAM loans. The laptop marks past
-  open loans as needing checking; a human must verify and reconcile.
+  for. After restart the controller waits for a boot-bound database snapshot.
+  The host restores outstanding loans and original deadlines; inventory differences
+  retain the loans and require operator attention. See [RECOVERY.md](RECOVERY.md).
 - The controller checks queued observations before overdue decisions, so an
   on-time observed return is not made late merely by queue delay.
 - COBS delimiting, CRC-16, version/type/sequence, explicit little-endian fields,

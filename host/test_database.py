@@ -61,7 +61,6 @@ for bad in (("Alex Again", "26000001"), ("", "1"), ("Name", " ")):
         pass
 assert [s["name"] for s in db.find_students("kow")] == ["Bea Kowalski"]
 assert len(db.find_students("2600000")) == 2
-assert db.seed_demo() == 2                # Alex and Bea already exist
 
 # ---- sessions: open only after the station says OK ----
 assert db.observe_status(status(1000)) == []

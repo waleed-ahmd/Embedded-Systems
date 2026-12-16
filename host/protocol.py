@@ -10,16 +10,19 @@ run without hardware.
 """
 import struct
 
-VERSION = 3
+VERSION = 4
 
 # message types
 STATUS, EVENT, ACK = 0x01, 0x02, 0x03
 GET_STATUS, RECONCILE, START_CHECKOUT = 0x04, 0x05, 0x06
-START_RETURN, FINISH_SESSION, SIM_BAY = 0x07, 0x08, 0x09
+START_RETURN, FINISH_SESSION = 0x07, 0x08
+# 0x09 reserved: removed simulated bay command.
 SET_LOAN_DURATION, CLEAR_FAULT = 0x0A, 0x0B
 GET_DIAG, SET_LOAD, DIAG = 0x0C, 0x0D, 0x0E
-GET_EVENTS, TEST_HANG = 0x0F, 0x10
+GET_EVENTS = 0x0F
+# 0x10 reserved: removed deliberate task hang command.
 GET_RUNTIME_STATS, RUNTIME_STATS = 0x11, 0x12
+RESTORE = 0x13
 RUNTIME_STATS_MAX_BYTES = 4096
 EVENT_REPLAY_BATCH = 16             # most events one GET_EVENTS returns (proto.h)
 
@@ -36,11 +39,11 @@ MODES = ["idle", "checkout", "return"]
 EVENTS = {1: "checkout", 2: "return", 3: "overdue", 4: "unexpected_removal",
           5: "unexpected_return", 6: "reconciled", 7: "session_started",
           8: "session_finished", 9: "session_expired", 10: "return_pending",
-          11: "fault_cleared"}
+          11: "fault_cleared", 12: "recovered"}
 NO_BAY = 0xFF
 
 LOAN_DURATION_MIN_S, LOAN_DURATION_MAX_S = 1, 86400
-STATUS_FIXED_LEN, STATUS_LOAN_LEN, EVENT_LEN = 45, 14, 32
+STATUS_FIXED_LEN, STATUS_LOAN_LEN, EVENT_LEN = 49, 14, 32
 FRAME_MAX_RAW = 4 + 128 + 2
 FRAME_MAX_BODY = FRAME_MAX_RAW + FRAME_MAX_RAW // 254 + 1
 
@@ -105,13 +108,13 @@ def frame_decode(body: bytes):
 # ---- station -> host messages ----
 
 def parse_status(payload: bytes) -> dict:
-    """STATUS payload: 45 fixed bytes, then 14 bytes per active loan."""
+    """STATUS payload: 49 fixed bytes, then 14 bytes per active loan."""
     if len(payload) < STATUS_FIXED_LEN:
         raise ValueError("short STATUS")
     (t_ms, present, attention, pending, flags, boards_free, cables_free, mode,
      session_id, borrower, left_s, last_session_id, lost_events, loan_duration_s,
      boot_id, first_event, newest_event, reason,
-     n) = struct.unpack("<IBBBBBBBIIHIHIIIIBB", payload[:STATUS_FIXED_LEN])
+     n) = struct.unpack("<IBBBBBBBIIHIHIIIIBB", payload[:45])
     if len(payload) != STATUS_FIXED_LEN + STATUS_LOAN_LEN * n:
         raise ValueError("STATUS length does not match loan count")
     loans = []
@@ -122,6 +125,7 @@ def parse_status(payload: bytes) -> dict:
                       "overdue": overdue, "left_s": loan_left_s})
     return {"t_ms": t_ms, "present": present, "attention": attention, "pending": pending,
             "sensors_ready": bool(flags & 1), "reconciled": bool(flags & 2),
+            "recovery_pending": bool(flags & 16), "recovery_id": struct.unpack_from("<I", payload, 45)[0],
             "fault": bool(flags & 4), "data_loss_fault": bool(flags & 8), "boards_free": boards_free, "cables_free": cables_free,
             "mode": mode, "session_id": session_id, "borrower": borrower, "left_s": left_s,
             "last_session_id": last_session_id, "lost_events": lost_events,
@@ -154,10 +158,6 @@ def session_payload(session_id: int, borrower: int) -> bytes:
 
 def finish_payload(session_id: int) -> bytes:
     return struct.pack("<I", session_id)
-
-
-def sim_bay_payload(bay: int, present: bool) -> bytes:
-    return struct.pack("<BB", bay, 1 if present else 0)
 
 
 def loan_duration_payload(seconds: int) -> bytes:

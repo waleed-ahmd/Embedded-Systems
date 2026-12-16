@@ -222,6 +222,10 @@ void msg_status(msg_t *m, uint16_t seq, const loan_station_t *s, int64_t now_us,
         flags |= FLAG_DATA_LOSS;
     }
 
+    if (s->recovery_pending)
+    {
+        flags |= FLAG_RECOVERY_PENDING;
+    }
     m->version = PROTO_VERSION;
     m->type = MSG_STATUS;
     m->seq = seq;
@@ -262,6 +266,7 @@ void msg_status(msg_t *m, uint16_t seq, const loan_station_t *s, int64_t now_us,
     put_u32(&p[39], history->newest_event);
     p[43] = history->reset_reason;
     p[44] = count;
+    put_u32(&p[45], s->recovery_id);
     m->payload_len = (uint8_t)(STATUS_FIXED_LEN + count * STATUS_LOAN_LEN);
 }
 
@@ -325,19 +330,38 @@ uint8_t proto_parse_command(const msg_t *m, proto_cmd_t *cmd)
     case MSG_GET_DIAG:
     case MSG_GET_RUNTIME_STATS:
         return m->payload_len == 0 ? ACK_OK : ACK_BAD_VALUE;
+    case MSG_RESTORE:
+        if (m->payload_len < 13 || p[12] > ITEM_COUNT ||
+            m->payload_len != 13 + 17 * p[12])
+        {
+            return ACK_BAD_VALUE;
+        }
+        cmd->recovery.boot_id = get_u32(p);
+        cmd->recovery.id = get_u32(p + 4);
+        cmd->recovery.reference_ms = get_u32(p + 8);
+        cmd->recovery.count = p[12];
+        if (!cmd->recovery.id)
+        {
+            return ACK_BAD_VALUE;
+        }
+        for (unsigned i = 0; i < p[12]; ++i)
+        {
+            const uint8_t *record = p + 13 + i * 17;
+            recovery_loan_t *loan = &cmd->recovery.loans[i];
+            loan->loan_id = get_u32(record);
+            loan->borrower_id = get_u32(record + 4);
+            loan->type = (equipment_type_t)record[8];
+            uint64_t raw = (uint64_t)get_u32(record + 9) |
+                           ((uint64_t)get_u32(record + 13) << 32);
+            loan->remaining_ms = raw <= INT64_MAX ? (int64_t)raw : -1 - (int64_t)(UINT64_MAX - raw);
+        }
+        return ACK_OK;
     case MSG_GET_EVENTS:
         if (m->payload_len != 4)
         {
             return ACK_BAD_VALUE;
         }
         cmd->after_event = get_u32(&p[0]);
-        return ACK_OK;
-    case MSG_TEST_HANG:
-        if (m->payload_len != 1 || p[0] > DIAG_TASK_COMM)
-        {
-            return ACK_BAD_VALUE;
-        }
-        cmd->task = p[0];
         return ACK_OK;
     case MSG_SET_LOAD:
         if (m->payload_len != 1 || p[0] > 1)
@@ -371,14 +395,6 @@ uint8_t proto_parse_command(const msg_t *m, proto_cmd_t *cmd)
         }
         cmd->session_id = get_u32(&p[0]);
         return cmd->session_id != 0 ? ACK_OK : ACK_BAD_VALUE;
-    case MSG_SIM_BAY:
-        if (m->payload_len != 2 || p[0] >= ITEM_COUNT || p[1] > 1)
-        {
-            return ACK_BAD_VALUE;
-        }
-        cmd->bay = p[0];
-        cmd->present = p[1] == 1;
-        return ACK_OK;
     default:
         return ACK_BAD_TYPE; /* unknown, or a device -> host type: say so, don't crash */
     }

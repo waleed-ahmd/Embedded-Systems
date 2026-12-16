@@ -76,6 +76,8 @@ typedef struct
     bool fault;
     bool data_loss_fault; /* missing history cannot be cleared by balancing inventory */
     bool reconciled;
+    bool recovery_pending; /* controller starts blocked until a database snapshot arrives */
+    uint32_t recovery_id;   /* accepted snapshot token: makes retries idempotent */
 } loan_station_t;
 
 typedef enum
@@ -91,7 +93,8 @@ typedef enum
     EVENT_SESSION_FINISHED,
     EVENT_SESSION_EXPIRED,
     EVENT_RETURN_PENDING,
-    EVENT_FAULT_CLEARED
+    EVENT_FAULT_CLEARED,
+    EVENT_RECOVERED
 } loan_event_type_t;
 
 typedef struct
@@ -117,6 +120,26 @@ typedef enum
     RESULT_MISMATCH
 } loan_result_t;
 
+/* Deadlines are relative to one recent STATUS observation, not to ACK receipt. */
+typedef struct
+{
+    uint32_t loan_id;
+    uint32_t borrower_id;
+    equipment_type_t type;
+    int64_t remaining_ms;
+} recovery_loan_t;
+
+typedef struct
+{
+    uint32_t boot_id;
+    uint32_t id;
+    uint32_t reference_ms;
+    uint8_t count;
+    recovery_loan_t loans[ITEM_COUNT];
+} recovery_snapshot_t;
+
+loan_result_t station_restore(loan_station_t *s, const recovery_snapshot_t *snapshot,
+                              int64_t now, loan_event_t *event);
 equipment_type_t equipment_type(item_id_t id);
 unsigned station_present(const loan_station_t *s, equipment_type_t type);
 unsigned station_available(const loan_station_t *s, equipment_type_t type);

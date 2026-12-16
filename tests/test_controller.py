@@ -62,7 +62,7 @@ HARNESS = r'''
 #include "controller.h"
 
 static jmp_buf done;
-static int step = -1;
+static int step = -3;
 static int sensor_id, command_id, ack_id, event_id, status_id;
 static station_queues_t queues = {
     &sensor_id, &command_id, &status_id, &ack_id, &event_id
@@ -83,11 +83,6 @@ esp_err_t esp_task_wdt_reset(void)
     return ESP_OK;
 }
 
-void diag_hang_point(int index)
-{
-    (void)index;
-}
-
 void diag_output_done(uint32_t edge_us)
 {
     measured_edges += edge_us != 0;
@@ -95,7 +90,7 @@ void diag_output_done(uint32_t edge_us)
 
 int64_t esp_timer_get_time(void)
 {
-    /* Loan begins at 2s and is due at 5s with the demo configuration.
+    /* Loan begins at 2s and is due at 5s after the explicit duration command.
      * At 6s, two older observations remain: unchanged then return at 4.5s. */
 #ifdef MOVE_PENDING_TEST
     return step < 0 ? 0 : step * 1000000LL;
@@ -173,6 +168,13 @@ BaseType_t xQueueReceive(QueueHandle_t queue, void *value, TickType_t wait)
         {
             longjmp(done, 1);
         }
+        if (step < 0)
+        {
+            sensor_event_t initial = {.sequence = (uint32_t)(step + 3)};
+            for (int i = 0; i < ITEM_COUNT; ++i) initial.presence.present[i] = true;
+            memcpy(value, &initial, sizeof initial);
+            return pdTRUE;
+        }
         if (step == 1 || step == 3
 #ifdef MOVE_PENDING_TEST
             || step == 6
@@ -198,11 +200,19 @@ BaseType_t xQueueReceive(QueueHandle_t queue, void *value, TickType_t wait)
         reading.sequence = step == 0 ? 1 : step == 2 ? 2 : step == 4 ? 3 : 4;
         reading.timestamp_us = step == 5 ? 4500000LL : step * 1000000LL;
 #endif
+        reading.sequence += 2;
         reading.edge_us = step == 5 ? 1U : 0U;
         memcpy(value, &reading, sizeof(reading));
         return pdTRUE;
     }
     assert(queue == queues.command_queue);
+    if (step < 0)
+    {
+        station_command_t initial = {.type = step == -2 ? COMMAND_RESTORE : COMMAND_SET_LOAN_DURATION,
+                                     .duration_s = 3, .recovery = {.id = 1}};
+        memcpy(value, &initial, sizeof initial);
+        return pdTRUE;
+    }
 #ifdef MOVE_PENDING_TEST
     if (step == 5 || step == 7)
 #else

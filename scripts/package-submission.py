@@ -11,7 +11,7 @@ import zipfile
 
 COMMON = [
     "README.md", "LICENSE", "docs/ARCHITECTURE.md", "docs/HARDWARE.md",
-    "docs/PROTOCOL.md", "docs/CI.md", "docs/STAGE7.md", "docs/STAGE8.md",
+    "docs/RECOVERY.md", "docs/PROTOCOL.md", "docs/CI.md", "docs/STAGE7.md", "docs/STAGE8.md",
     "docs/DEMO.md", "docs/SUBMISSION.md",
 ]
 EMBEDDED = COMMON + [
@@ -23,8 +23,8 @@ EMBEDDED = COMMON + [
                    "hardware", "loan_manager", "proto", "sensor", "wifi_transport")
       for ext in ("c", "h")],
     "tests/test_communication.py", "tests/test_controller.py", "tests/test_diagnostics.py",
-    "tests/test_event_buffer.c", "tests/test_loan_manager.c", "tests/test_proto.c",
-    "tests/test_wifi_transport.py", "scripts/configure_ci.py", "scripts/test-native.sh",
+    "tests/test_recovery.c", "tests/test_event_buffer.c", "tests/test_loan_manager.c", "tests/test_proto.c",
+    "tests/test_wifi_transport.py", "scripts/test-native.sh",
     "scripts/package-submission.py", ".clang-format", ".gitignore",
     ".github/workflows/firmware-ci.yml", ".github/workflows/quality.yml",
 ]
@@ -32,7 +32,7 @@ HOST = COMMON + [
     "host/agent.py", "host/app.py", "host/database.py", "host/measure.py",
     "host/protocol.py", "host/requirements.txt", "host/serial_client.py",
     "host/static/app.js", "host/static/index.html", "host/static/style.css",
-    "host/test_codec.py", "host/test_database.py", "host/test_measure.py", ".gitignore",
+    "host/test_recovery.py", "host/test_codec.py", "host/test_database.py", "host/test_measure.py", ".gitignore",
 ]
 
 

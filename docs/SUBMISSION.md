@@ -25,10 +25,11 @@ complete here.
 ## Before the interview
 
 - [ ] Apply Stage 8 and Stage 9 to the final branch and review diff with team.
-- [ ] Run native tests and inspect simulated, physical and Wi-Fi CI builds.
+- [ ] Run native tests and inspect physical USB and Wi-Fi CI builds.
 - [ ] Verify actual firmware configuration and board wiring (HARDWARE.md).
 - [ ] Build/flash exact demo commit; test all bays and LEDs.
 - [ ] Demonstrate checkout/return and overdue, invalid movement, reconnect.
+- [ ] Verify database-backed restart recovery with active and expired loans; preserve due times.
 - [ ] Collect Stage 8 raw CSVs and summary graphs with actual conditions.
 - [ ] Save idf.py size/size-components, actual `vTaskGetRunTimeStats()` output
       (`runtime cpu-runtime.txt` in the agent) and `diag` free-stack figures.
