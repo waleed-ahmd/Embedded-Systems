@@ -137,7 +137,7 @@ function faultCauses() {
       causes.push(cause.charAt(0).toUpperCase() + cause.slice(1));
     }
   }
-  return causes.reverse();
+  return [...new Set(causes.reverse())];
 }
 
 function renderBanners() {
@@ -178,6 +178,27 @@ function renderBanners() {
   }
 }
 
+/* Small equipment drawings distinguish board bays from cable bays at a glance. */
+function equipmentIcon(equipment) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 80 64");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.7");
+  svg.setAttribute("aria-hidden", "true");
+  const paths = equipment === "board"
+    ? ["M23 7h34v50H23z", "M29 12h22v16H29z", "M30 35h20v14H30z", "M34 57v5h12v-5", "M18 15h5m-5 7h5m-5 7h5m-5 7h5m-5 7h5m34-28h5m-5 7h5m-5 7h5m-5 7h5m-5 7h5", "M32 17h16m-16 5h16"]
+    : ["M27 8v12h10V8z", "M30 3v5m4-5v5", "M32 20v8c0 12 27 1 27 15 0 11-27 14-35 3-9-13 12-25 16-11 3 8-7 11-7 18", "M28 53h10v8H28z"];
+  for (const d of paths) {
+    const path = document.createElementNS(svg.namespaceURI, "path");
+    path.setAttribute("d", d);
+    path.setAttribute("stroke-linejoin", "round");
+    path.setAttribute("stroke-linecap", "round");
+    svg.append(path);
+  }
+  return el("div", { class: "equipment-icon" }, svg);
+}
+
 function renderBays() {
   const s = state.status;
   for (const [id, equipment] of [["bays-boards", "board"], ["bays-cables", "cable"]]) {
@@ -193,6 +214,7 @@ function renderBays() {
       row.append(el("div", { class: cls },
         bay.attention ? el("span", { class: "bay-flag" }, "CHECK") : null,
         el("div", { class: "bay-name" }, bay.name),
+        equipmentIcon(equipment),
         el("div", { class: "bay-state" }, label),
         el("div", { class: "bay-who" }, who)));
     }
@@ -207,7 +229,7 @@ function renderDesk() {
   const open = s && s.mode !== 0;
   $("session-view").hidden = !open;
   $("student-view").hidden = open;
-  $("desk-title").textContent = open ? "Session open" : "Desk";
+  $("desk-title").textContent = open ? "Session in progress" : "Who’s at the desk?";
   if (open) {
     const left = Math.max(0, s.left_s - sinceStatus());
     state.sessionTotal = Math.max(state.sessionTotal, s.left_s);
@@ -252,7 +274,8 @@ function renderLoans() {
     const live = state.status && state.status.loans.find((l) => l.loan_id === row.device_loan_id);
     const overdue = row.overdue || (live && live.overdue);
     body.append(el("tr", { class: overdue ? "overdue" : "" },
-      el("td", {}, row.name || `borrower ${row.borrower_ref}`),
+      el("td", {}, row.name || `Borrower ${row.borrower_ref}`,
+        row.student_number ? el("span", { class: "student-id" }, `ID ${row.student_number}`) : null),
       el("td", {}, row.equipment === "board" ? "Board" : "Cable"),
       el("td", {}, row.out_bay || el("span", { class: "muted", title: row.note || "" }, "not seen")),
       el("td", {}, fmtTime(row.checked_out_at)),
@@ -352,34 +375,75 @@ async function settle(row) {
 
 /* ---------------- students ---------------- */
 
-let searchTimer;
-async function search() {
-  const q = $("student-search").value;
-  const list = await api("GET", `/api/students?q=${encodeURIComponent(q)}`).catch(() => []);
-  $("student-results").replaceChildren(...list.map((st) => el("li", {
-    class: state.selected && state.selected.id === st.id ? "active" : "",
-    onclick: () => { state.selected = st; search(); render(); },
-  }, el("span", {}, st.name, " ", el("span", { class: "muted" }, st.student_number)),
-     st.active_loans ? el("span", { class: "tag" }, `${st.active_loans} out`) : null)));
-  if (!list.length) $("student-results").append(el("li", { class: "muted" }, "No match. Register them below."));
+function selectStudent(student) {
+  state.selected = student;
+  $("student-name").value = student.name;
+  $("student-number").value = student.student_number;
+  document.querySelector(".student-directory").open = false;
+  renderDesk();
 }
 
-$("student-search").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(search, 150); });
+let searchTimer;
+let searchVersion = 0;
+async function search() {
+  const version = ++searchVersion;
+  const q = $("student-search").value;
+  const list = await api("GET", `/api/students?q=${encodeURIComponent(q)}`).catch(() => []);
+  if (version !== searchVersion) return;
+  $("student-results").replaceChildren(...list.map((st) => el("li", {}, el("button", {
+    type: "button",
+    class: `student-option${state.selected && state.selected.id === st.id ? " active" : ""}`,
+    onclick: () => selectStudent(st),
+  }, el("span", {}, st.name, el("span", { class: "student-id" }, `ID ${st.student_number}`)),
+     st.active_loans ? el("span", { class: "tag" }, `${st.active_loans} out`) : null))));
+  if (!list.length) $("student-results").append(el("li", { class: "muted" }, "No students found. Enter their details above."));
+}
+
+$("student-search").addEventListener("input", () => {
+  ++searchVersion;
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(search, 150);
+});
+
+// Editing either field requires confirmation again before lending to that student.
+for (const id of ["student-name", "student-number"]) {
+  $(id).addEventListener("input", () => { state.selected = null; renderDesk(); });
+}
 
 $("new-student-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const form = e.target;
+  const nameInput = form.elements.namedItem("name");
+  const numberInput = form.elements.namedItem("student_number");
+  const name = nameInput.value.trim();
+  const number = numberInput.value.trim();
+  if (!name || !number) {
+    toast("Enter both the student’s full name and student ID.", "warn");
+    return;
+  }
+  const button = form.querySelector("button[type=submit]");
+  button.disabled = true;
+  nameInput.readOnly = numberInput.readOnly = true;
   try {
-    const st = await api("POST", "/api/students", {
-      name: form.name.value, student_number: form.student_number.value });
-    toast(`Registered ${st.name}.`, "ok");
-    form.reset();
-    form.closest("details").open = false;
-    state.selected = st;
-    $("student-search").value = st.name;
+    const matches = await api("GET", `/api/students?q=${encodeURIComponent(number)}`);
+    let student = matches.find((st) => st.student_number === number);
+    if (student) {
+      const normalize = (value) => value.trim().replace(/\s+/g, " ").toLocaleLowerCase();
+      if (normalize(student.name) !== normalize(name)) {
+        toast("That student ID belongs to a different name. Check the ID card or select the saved record.", "warn");
+        return;
+      }
+    } else {
+      student = await api("POST", "/api/students", { name, student_number: number });
+    }
+    selectStudent(student);
+    toast(`${student.name} confirmed. Choose checkout or return.`, "ok");
     search();
-    render();
-  } catch { /* toast shown */ }
+  } catch { /* api() shows the error; no student is selected. */ }
+  finally {
+    button.disabled = false;
+    nameInput.readOnly = numberInput.readOnly = false;
+  }
 });
 
 $("checkout-btn").addEventListener("click", (e) => state.selected && command(e.target, "POST", "/api/checkout",

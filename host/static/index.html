@@ -12,7 +12,7 @@
       <span class="logo" aria-hidden="true"></span>
       <div>
         <div class="brand-name">LabDock RT</div>
-        <div class="brand-sub">Equipment desk</div>
+        <div class="brand-sub">LAB EQUIPMENT MANAGEMENT</div>
       </div>
     </div>
     <div class="meta">
@@ -23,28 +23,16 @@
     </div>
   </header>
 
+  <div class="page-heading">
+    <div><p class="eyebrow">YOUR LAB, IN ORDER</p><h1>Equipment desk<span>.</span></h1>
+    <p class="page-subtitle">A place for every item. A clear record of every loan.</p></div>
+    <span class="desk-label">LIVE STATION OVERVIEW</span>
+  </div>
   <div id="banners" class="banners" aria-live="polite"></div>
 
   <main class="grid">
-    <section class="card" aria-labelledby="holder-title">
-      <div class="card-head">
-        <h2 id="holder-title">Holder</h2>
-        <span id="free-counts" class="muted"></span>
-      </div>
-      <div class="bay-row-label">Boards</div>
-      <div class="bays" id="bays-boards"></div>
-      <div class="bay-row-label">Cables</div>
-      <div class="bays" id="bays-cables"></div>
-      <div class="legend">
-        <span><i class="sw sw-in"></i>In bay</span>
-        <span><i class="sw sw-out"></i>On loan</span>
-        <span><i class="sw sw-pending"></i>Return pending</span>
-        <span><i class="sw sw-attn"></i>Check</span>
-      </div>
-    </section>
-
-    <section class="card" aria-labelledby="desk-title">
-      <div class="card-head"><h2 id="desk-title">Desk</h2></div>
+    <section class="card desk-card" aria-labelledby="desk-title">
+      <div class="card-head"><div><p class="eyebrow">01 / STUDENT</p><h2 id="desk-title">Who’s at the desk?</h2></div><span class="step-mark" aria-hidden="true">↗</span></div>
 
       <div id="session-view" class="session" hidden>
         <div class="session-kind" id="session-kind"></div>
@@ -56,53 +44,68 @@
       </div>
 
       <div id="student-view">
-        <label class="field">
-          <span>Find student</span>
-          <input id="student-search" type="search" placeholder="Name or student number" autocomplete="off">
-        </label>
-        <ul id="student-results" class="results"></ul>
+        <p class="section-description">Identify the student before equipment is taken or returned.</p>
+        <form id="new-student-form" class="identity-form">
+          <label class="field" for="student-name"><span>Full name</span><input id="student-name" name="name" placeholder="e.g. Alex Murphy" autocomplete="name" required maxlength="80"></label>
+          <label class="field" for="student-number"><span>Student ID</span><input id="student-number" name="student_number" placeholder="e.g. 26000001" autocomplete="off" required maxlength="20" spellcheck="false"></label>
+          <button class="btn btn-primary identify-btn" type="submit">Confirm student <span aria-hidden="true">→</span></button>
+          <p class="hint">Existing IDs use the saved student record. New IDs create a student.</p>
+        </form>
+        <details class="student-directory">
+          <summary>Find a registered student</summary>
+          <label class="field"><span>Search by name or student ID</span><input id="student-search" type="search" placeholder="Search student records…" autocomplete="off"></label>
+          <ul id="student-results" class="results"></ul>
+        </details>
 
         <div id="selected-student" class="selected" hidden>
           <div>
-            <div class="selected-name" id="selected-name"></div>
+            <p class="eyebrow">STUDENT CONFIRMED</p><div class="selected-name" id="selected-name"></div>
             <div class="muted" id="selected-meta"></div>
           </div>
           <p class="hint">Check the student's ID card before you start.</p>
           <div class="actions">
-            <button id="checkout-btn" class="btn btn-primary">Start checkout</button>
-            <button id="return-btn" class="btn">Start return</button>
+            <button id="checkout-btn" class="btn btn-primary">Check out <span aria-hidden="true">↗</span></button>
+            <button id="return-btn" class="btn">Return items <span aria-hidden="true">↙</span></button>
           </div>
         </div>
+      </div>
+    </section>
 
-        <details class="new-student">
-          <summary>Register a new student</summary>
-          <form id="new-student-form">
-            <label class="field"><span>Full name</span><input name="name" required maxlength="80"></label>
-            <label class="field"><span>Student number</span><input name="student_number" required maxlength="20"></label>
-            <button class="btn" type="submit">Register</button>
-          </form>
-        </details>
+    <section class="card holder-card" aria-labelledby="holder-title">
+      <div class="card-head">
+        <div><p class="eyebrow">02 / EQUIPMENT</p><h2 id="holder-title">The docking station</h2></div>
+        <span id="free-counts" class="muted"></span>
+      </div>
+      <p class="section-description">Live switch readings from your physical holder.</p><div class="bay-row-label">ESP32 boards <span>BOARD BAYS</span></div>
+      <div class="bays" id="bays-boards"></div>
+      <div class="bay-row-label">USB cables <span>CABLE BAYS</span></div>
+      <div class="bays" id="bays-cables"></div>
+      <div class="legend">
+        <span><i class="sw sw-in"></i>In bay</span>
+        <span><i class="sw sw-out"></i>Empty</span>
+        <span><i class="sw sw-pending"></i>Return pending</span>
+        <span><i class="sw sw-attn"></i>Check</span>
       </div>
     </section>
 
     <section class="card wide" aria-labelledby="loans-title">
       <div class="card-head">
-        <h2 id="loans-title">On loan</h2>
+        <div><p class="eyebrow">03 / TRACKING</p><h2 id="loans-title">Currently on loan</h2></div>
         <span id="loan-count" class="muted"></span>
       </div>
-      <table class="table">
+      <div class="table-scroll"><table class="table">
         <thead><tr><th>Student</th><th>Item</th><th>Taken from</th><th>Out since</th><th>Time left</th></tr></thead>
         <tbody id="loans-body"></tbody>
-      </table>
-      <div id="loans-empty" class="empty">Nothing is out on loan.</div>
+      </table></div>
+      <div id="loans-empty" class="empty">All clear. No equipment is currently on loan.</div>
       <div id="unknown-loans"></div>
     </section>
 
     <section class="card wide">
-      <div class="tabs" role="tablist">
-        <button class="tab active" data-tab="activity" role="tab">Activity</button>
-        <button class="tab" data-tab="history" role="tab">Loan history</button>
-        <button class="tab" data-tab="settings" role="tab">Settings</button>
+      <div class="tabs" aria-label="Station records">
+        <button class="tab active" data-tab="activity">Activity</button>
+        <button class="tab" data-tab="history">Loan history</button>
+        <button class="tab" data-tab="settings">Settings</button>
       </div>
 
       <div class="tab-panel" id="tab-activity">
@@ -110,10 +113,10 @@
       </div>
 
       <div class="tab-panel" id="tab-history" hidden>
-        <table class="table">
+        <div class="table-scroll"><table class="table">
           <thead><tr><th>Student</th><th>Item</th><th>Out</th><th>Back</th><th>Result</th></tr></thead>
           <tbody id="history-body"></tbody>
-        </table>
+        </table></div>
       </div>
 
       <div class="tab-panel" id="tab-settings" hidden>
@@ -140,7 +143,7 @@
           <button id="reconcile-btn" class="btn">Reconcile station</button>
         </div>
         <div class="setting">
-          <h3>Simulator</h3>
+          <h3>Simulation tools</h3>
           <p class="muted">Only for firmware built with simulated switches. Click a bay to lift or replace its item.</p>
           <div id="sim-bays" class="sim-bays"></div>
         </div>
@@ -148,6 +151,7 @@
     </section>
   </main>
 
+  <footer class="page-footer"><span>LabDock RT</span><span>Equipment stays local. Your records stay clear.</span></footer>
   <div id="toast" class="toast" role="status" hidden></div>
   <script src="/static/app.js"></script>
 </body>

@@ -21,14 +21,13 @@
 
 /* Enable only the hardware currently available. */
 #define USE_GREEN_LED 1
-#define USE_AMBER_LED 0
-#define USE_RED_LED 0
+#define USE_AMBER_LED 1
+#define USE_RED_LED 1
 
 /*
- * Use simulated equipment readings until the physical
- * switches are connected and tested.
+ * Read the four wired occupancy switches.
  */
-#define SIMULATE_SENSORS 1
+#define SIMULATE_SENSORS 0
 
 /* =========================================================
  * Timing Configuration
